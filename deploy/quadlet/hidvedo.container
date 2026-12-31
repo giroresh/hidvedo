@@ -1,0 +1,55 @@
+# -> /etc/containers/systemd/hidvedo.container
+#
+# The server: web page, API, database. No root, no WireGuard rights.
+# Own changes belong into /etc/containers/systemd/hidvedo.container.d/*.conf,
+# then an update doesn't overwrite them. Examples: docs/admin/configuration.md
+[Unit]
+Description=HídVédő server
+Wants=network-online.target
+After=network-online.target
+# Only "Wants": the page also opens if the agent is missing, and says so.
+Wants=hidvedo-agent.socket
+After=hidvedo-agent.socket
+
+[Container]
+ContainerName=hidvedo
+Image=localhost/hidvedo:0.0.1
+Pull=missing
+
+# Fixed numbers from sysusers.d/hidvedo.conf
+User=733
+Group=733
+
+Network=hidvedo.network
+# Only reachable on this computer until you decide otherwise.
+PublishPort=127.0.0.1:8733:8733
+Environment=HIDVEDO_LISTEN=0.0.0.0:8733
+Environment=HIDVEDO_DATA_DIR=/var/lib/hidvedo
+Environment=HIDVEDO_KEY_DIR=/var/lib/hidvedo-keys
+Environment=HIDVEDO_AGENT_SOCKET=/run/hidvedo-agent/agent.sock
+Environment=HIDVEDO_PORTAL_SOCKET=/run/hidvedo-portal/server.sock
+
+Volume=/var/lib/hidvedo:/var/lib/hidvedo
+# Separate folder: a backup of the data must not contain the master key.
+Volume=/var/lib/hidvedo-keys:/var/lib/hidvedo-keys
+# Folders, not the sockets themselves: a new socket would otherwise not be seen.
+Volume=/run/hidvedo-agent:/run/hidvedo-agent:ro
+Volume=/run/hidvedo-portal:/run/hidvedo-portal
+
+ReadOnly=true
+DropCapability=all
+NoNewPrivileges=true
+PidsLimit=256
+
+# The program reports when it is ready.
+Notify=true
+LogDriver=passthrough
+
+[Service]
+Restart=on-failure
+RestartSec=5
+TimeoutStartSec=60
+MemoryMax=512M
+
+[Install]
+WantedBy=multi-user.target

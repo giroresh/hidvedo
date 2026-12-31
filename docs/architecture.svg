@@ -1,0 +1,107 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1240 840" role="img" aria-labelledby="title">
+<title id="title">HídVédő: how the parts work together</title>
+<!-- SPDX-License-Identifier: MPL-2.0. The same content as architecture.puml: please change both together. -->
+<style>
+text{font:14px "Noto Sans","Segoe UI",Roboto,Helvetica,Arial,sans-serif;fill:#3b4d4a}
+.b{font-weight:700;font-size:16px;fill:#1c2b29} .h{font-weight:700;font-size:12px;letter-spacing:1.2px;fill:#5d706d} .n{font-size:12.500px;fill:#5d706d}
+.tb{font-weight:700;font-size:15px;fill:#2a5d9f} .l{fill:none;stroke:#6b7f7c;stroke-width:1.8}
+.i{fill:none;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+</style>
+<defs>
+<filter id="s" x="-10%" y="-10%" width="120%" height="130%"><feDropShadow dx="0" dy="3" stdDeviation="5" flood-color="#123" flood-opacity=".10"/></filter>
+<marker id="a" viewBox="0 0 10 10" refX="7" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M1 1L8 5L1 9" fill="none" stroke="#6b7f7c" stroke-width="1.8" stroke-linecap="round"/></marker>
+<marker id="t" viewBox="0 0 10 10" refX="7" refY="5" markerWidth="4" markerHeight="4" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="#2a5d9f"/></marker>
+</defs>
+<rect width="1240" height="840" rx="20" fill="#f4f8f7"/>
+<rect x="372" y="28" width="450" height="664" rx="20" fill="#fff" stroke="#c9d8d5"/>
+<text x="28" y="60" class="h">PEOPLE AND DEVICES</text>
+<text x="396" y="60" class="h">YOUR WIREGUARD SERVER</text>
+<text x="934" y="60" class="h">WHERE THINGS ARE STORED</text>
+<rect x="28" y="78" width="240" height="92" rx="14" fill="#fff" stroke="#4a5c5a" stroke-opacity=".45" filter="url(#s)"/>
+<circle cx="64" cy="114" r="22" fill="#eef2f1"/><g class="i" stroke="#4a5c5a" transform="translate(52 102)"><circle cx="9" cy="8" r="4"/><path d="M2 21c0-4.5 3-7 7-7 1.6 0 3 .4 4.2 1.1"/><path d="M15 18h7M19 15l3 3-3 3"/></g>
+<text x="98" y="110" class="b">Guest</text>
+<text x="98" y="131">opens a link that works</text>
+<text x="98" y="150">only once</text>
+<rect x="28" y="226" width="240" height="92" rx="14" fill="#fff" stroke="#4a5c5a" stroke-opacity=".45" filter="url(#s)"/>
+<circle cx="64" cy="262" r="22" fill="#eef2f1"/><g class="i" stroke="#4a5c5a" transform="translate(52 250)"><circle cx="12" cy="8" r="4"/><path d="M4 21c0-4.5 3.5-7 8-7s8 2.5 8 7"/></g>
+<text x="98" y="258" class="b">User</text>
+<text x="98" y="279">admin or member, uses</text>
+<text x="98" y="298">web page or terminal</text>
+<rect x="28" y="574" width="240" height="92" rx="14" fill="#fff" stroke="#2a5d9f" stroke-opacity=".45" filter="url(#s)"/>
+<circle cx="64" cy="610" r="22" fill="#e8f0fa"/><g class="i" stroke="#2a5d9f" transform="translate(52 598)"><rect x="6" y="2" width="12" height="20" rx="2.5"/><path d="M11 18.500h2"/></g>
+<text x="98" y="606" class="b">Device</text>
+<text x="98" y="627">with the normal</text>
+<text x="98" y="646">WireGuard app</text>
+<rect x="396" y="78" width="402" height="92" rx="14" fill="#fff" stroke="#0e6b63" stroke-opacity=".45" stroke-dasharray="6 5" filter="url(#s)"/>
+<circle cx="432" cy="114" r="22" fill="#e4f3f0"/><g class="i" stroke="#0e6b63" transform="translate(420 102)"><path d="M5 21V4a1 1 0 0 1 1-1h12a1 1 0 0 1 1 1v17M2.5 21h19"/><path d="M15 12v1"/></g>
+<text x="466" y="110" class="b">Guest portal</text>
+<text x="466" y="131">optional, only serves one-time links,</text>
+<text x="466" y="150">no root rights</text>
+<rect x="396" y="226" width="402" height="92" rx="14" fill="#fff" stroke="#0e6b63" stroke-opacity=".45" filter="url(#s)"/>
+<circle cx="432" cy="262" r="22" fill="#e4f3f0"/><g class="i" stroke="#0e6b63" transform="translate(420 250)"><rect x="2.5" y="4" width="19" height="16" rx="2"/><path d="M2.5 9h19M6 6.500h.1M9 6.500h.1"/></g>
+<text x="466" y="258" class="b">Server</text>
+<text x="466" y="279">web page and API,</text>
+<text x="466" y="298">no root rights</text>
+<rect x="396" y="392" width="190" height="112" rx="14" fill="#fff" stroke="#8a5a10" stroke-opacity=".45" filter="url(#s)"/>
+<circle cx="432" cy="428" r="22" fill="#fdf0db"/><g class="i" stroke="#8a5a10" transform="translate(420 416)"><circle cx="12" cy="12" r="3.5"/><path d="M12 2.500v4M12 17.500v4M2.5 12h4M17.5 12h4M5.3 5.300l2.8 2.800M15.9 15.900l2.8 2.800M18.7 5.300l-2.8 2.800M8.1 15.900l-2.8 2.8"/></g>
+<text x="466" y="424" class="b">Agent</text>
+<text x="466" y="445">extra rights, but</text>
+<text x="466" y="464">only for a few</text>
+<text x="466" y="483">fixed actions</text>
+<rect x="608" y="392" width="190" height="112" rx="14" fill="#fff" stroke="#8a5a10" stroke-opacity=".45" filter="url(#s)"/>
+<circle cx="644" cy="428" r="22" fill="#fdf0db"/><g class="i" stroke="#8a5a10" transform="translate(632 416)"><path d="M12 2.500l8 3v6c0 5-3.4 8.4-8 10-4.6-1.6-8-5-8-10v-6z"/><path d="M8.5 12l2.5 2.5 4.5-5"/></g>
+<text x="678" y="424" class="b">Firewall</text>
+<text x="678" y="445">holds devices</text>
+<text x="678" y="464">to their access,</text>
+<text x="678" y="483">can only block</text>
+<rect x="396" y="574" width="402" height="92" rx="14" fill="#fff" stroke="#2a5d9f" stroke-opacity=".45" filter="url(#s)"/>
+<circle cx="432" cy="610" r="22" fill="#e8f0fa"/><g class="i" stroke="#2a5d9f" transform="translate(420 598)"><path d="M3 20v-7a9 9 0 0 1 18 0v7M8 20v-6a4 4 0 0 1 8 0v6M2 20h20"/></g>
+<text x="466" y="606" class="b">WireGuard in the kernel</text>
+<text x="466" y="627">starts from its own wg0.conf with the</text>
+<text x="466" y="646">key of the server, also without HídVédő</text>
+<rect x="934" y="78" width="278" height="132" rx="14" fill="#fff" stroke="#0e6b63" stroke-opacity=".45" filter="url(#s)"/>
+<circle cx="970" cy="114" r="22" fill="#e4f3f0"/><g class="i" stroke="#0e6b63" transform="translate(958 102)"><ellipse cx="12" cy="5.5" rx="8" ry="3"/><path d="M4 5.500v13c0 1.7 3.6 3 8 3s8-1.3 8-3v-13M4 12c0 1.7 3.6 3 8 3s8-1.3 8-3"/></g>
+<text x="1004" y="110" class="b">Database</text>
+<text x="1004" y="131">people, devices, networks,</text>
+<text x="1004" y="150">settings, activity log</text>
+<text x="1004" y="169"><tspan class="n">also the profiles, encrypted,</tspan></text>
+<text x="1004" y="188"><tspan class="n">if you choose that</tspan></text>
+<rect x="934" y="238" width="278" height="132" rx="14" fill="#fff" stroke="#0e6b63" stroke-opacity=".45" filter="url(#s)"/>
+<circle cx="970" cy="274" r="22" fill="#e4f3f0"/><g class="i" stroke="#0e6b63" transform="translate(958 262)"><circle cx="8" cy="15" r="4.5"/><path d="M11.3 11.700L20 3M16 7l3 3"/></g>
+<text x="1004" y="270" class="b">Secret Management Tool</text>
+<text x="1004" y="291">profiles with their keys,</text>
+<text x="1004" y="310">master key</text>
+<text x="1004" y="329"><tspan class="n">without one, the master key is</tspan></text>
+<text x="1004" y="348"><tspan class="n">in a file on the server</tspan></text>
+<rect x="934" y="398" width="278" height="92" rx="14" fill="#fff" stroke="#0e6b63" stroke-opacity=".45" filter="url(#s)"/>
+<circle cx="970" cy="434" r="22" fill="#e4f3f0"/><g class="i" stroke="#0e6b63" transform="translate(958 422)"><rect x="5" y="10.5" width="14" height="10.5" rx="2"/><path d="M8 10.500V7a4 4 0 0 1 8 0v3.500M12 14.500v2.5"/></g>
+<text x="1004" y="430" class="b">Login</text>
+<text x="1004" y="451">accounts in HídVédő, LDAP</text>
+<text x="1004" y="470">or your login service (OIDC)</text>
+<path class="l" d="M268 124H388" marker-end="url(#a)"/>
+<text x="328" y="116" class="n" text-anchor="middle">HTTPS</text>
+<path class="l" d="M268 272H388" marker-end="url(#a)"/>
+<text x="328" y="264" class="n" text-anchor="middle">HTTPS</text>
+<text x="320" y="292" class="n" text-anchor="middle">internal only</text>
+<path class="l" d="M597 170V218" marker-end="url(#a)"/>
+<text x="607" y="200" class="n" text-anchor="start">local socket</text>
+<path class="l" d="M491 318V384" marker-end="url(#a)"/>
+<text x="501" y="356" class="n" text-anchor="start">local socket</text>
+<path class="l" d="M586 448H600" marker-end="url(#a)"/>
+<path class="l" d="M491 504V566" marker-end="url(#a)"/>
+<text x="501" y="540" class="n" text-anchor="start">adds, pauses and removes devices</text>
+<path class="l" d="M798 272H866"/>
+<path class="l" d="M866 272V160a16 16 0 0 1 16-16H926" marker-end="url(#a)"/>
+<path class="l" d="M866 272V288a16 16 0 0 0 16 16H926" marker-end="url(#a)"/>
+<path class="l" d="M866 288V428a16 16 0 0 0 16 16H926" marker-end="url(#a)"/>
+<path d="M280 620H384" stroke="#2a5d9f" stroke-opacity=".18" stroke-width="22" stroke-linecap="round"/><path d="M284 620H380" stroke="#2a5d9f" stroke-width="4" marker-start="url(#t)" marker-end="url(#t)"/>
+<text x="320" y="596" class="tb" text-anchor="middle">tunnel</text>
+<rect x="396" y="720" width="402" height="92" rx="14" fill="#fff" stroke="#8a5a10" stroke-opacity=".45" stroke-dasharray="6 5" filter="url(#s)"/>
+<circle cx="432" cy="756" r="22" fill="#fdf0db"/><g class="i" stroke="#8a5a10" transform="translate(420 744)"><rect x="3" y="3" width="18" height="7" rx="1.5"/><rect x="3" y="14" width="18" height="7" rx="1.5"/><path d="M7 6.500h.1M7 17.500h.1"/></g>
+<text x="466" y="752" class="b">Further WireGuard servers</text>
+<text x="466" y="773">optional, each with its own agent and</text>
+<text x="466" y="792">tunnels, no open port needed for HídVédő</text>
+<path class="l" d="M798 766H830a16 16 0 0 0 16 -16V316a16 16 0 0 0 -16 -16H806" marker-end="url(#a)"/>
+<text x="856" y="540" class="n">agents connect</text><text x="856" y="557" class="n">to the server</text>
+<rect x="934" y="574" width="278" height="92" rx="14" fill="#e8f0fa"/><text x="954" y="606" class="tb">The tunnel never passes</text><text x="954" y="626" class="tb">through HídVédő.</text><text x="954" y="648" fill="#2a5d9f">It also works when HídVédő is off.</text>
+</svg>

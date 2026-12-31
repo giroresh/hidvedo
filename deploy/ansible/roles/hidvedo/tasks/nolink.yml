@@ -1,0 +1,22 @@
+# SPDX-License-Identifier: MPL-2.0
+---
+- name: Connection, is there one?
+  ansible.builtin.stat:
+    path: /etc/systemd/system/hidvedo-agent-link.service
+  register: hidvedo_link_unit
+
+- name: Connection, end it
+  ansible.builtin.systemd_service:
+    name: hidvedo-agent-link.service
+    enabled: false
+    state: stopped
+  when: hidvedo_link_unit.stat.exists
+
+- name: Connection, remove it with the own key
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: absent
+  loop:
+    - /etc/systemd/system/hidvedo-agent-link.service
+    - /var/lib/hidvedo-link/link.json
+  notify: Reload systemd

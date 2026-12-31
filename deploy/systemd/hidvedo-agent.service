@@ -1,0 +1,66 @@
+# -> /etc/systemd/system/hidvedo-agent.service
+#
+# The agent: the only part with root rights. As delivered it may only READ
+# WireGuard. Everything else is a file in agent-permissions/ that you add
+# yourself, see docs/admin/configuration.md.
+#
+# There is no dependency on wg-quick@... in either direction: tunnels start
+# and run without the agent.
+[Unit]
+Description=HídVédő agent
+Requires=hidvedo-agent.socket
+After=hidvedo-agent.socket
+
+[Service]
+Type=notify
+ExecStart=/usr/local/bin/hidvedo-agent
+Environment=HIDVEDO_AGENT_STATE_DIR=/var/lib/hidvedo-agent
+# Must exist: names the interfaces the agent may touch, for example
+#   HIDVEDO_AGENT_INTERFACES=wg0
+EnvironmentFile=/etc/hidvedo/agent.env
+Restart=on-failure
+RestartSec=5
+MemoryMax=128M
+
+# ---- rights
+# NET_ADMIN is needed even for "wg show".
+CapabilityBoundingSet=CAP_NET_ADMIN
+NoNewPrivileges=true
+# earlier versions of the WireGuard file, readable only for root
+StateDirectory=hidvedo-agent
+StateDirectoryMode=0700
+UMask=0077
+
+# ---- files: everything read-only
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+PrivateDevices=true
+# Hidden until a permission opens them:
+# system logs (logs.conf)
+TemporaryFileSystem=/var/log:ro /run/log:ro
+# debug switch of the kernel (debug.conf)
+InaccessiblePaths=-/proc/dynamic_debug -/sys/kernel/debug
+
+# ---- system
+ProtectProc=invisible
+ProtectClock=true
+ProtectHostname=true
+ProtectControlGroups=true
+ProtectKernelLogs=true
+ProtectKernelModules=true
+ProtectKernelTunables=true
+LockPersonality=true
+MemoryDenyWriteExecute=true
+RestrictNamespaces=true
+RestrictRealtime=true
+RestrictSUIDSGID=true
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+
+# ---- network: only settings (netlink) and the local socket, no connections
+RestrictAddressFamilies=AF_UNIX AF_NETLINK AF_INET AF_INET6
+IPAddressDeny=any
+
+[Install]
+WantedBy=multi-user.target

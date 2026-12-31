@@ -1,0 +1,201 @@
+// SPDX-License-Identifier: MPL-2.0
+
+package agent
+
+import (
+	"bytes"
+	"context"
+	"encoding/base64"
+	"errors"
+	"log/slog"
+	"net/http/httptest"
+	"net/netip"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"testing"
+
+	"hidvedo/internal/profile"
+	"hidvedo/internal/wgconf"
+	"hidvedo/internal/wgstate"
+)
+
+type fakeIface struct {
+	private string
+	port    int
+	calls   []string
+	fail    string // a call with this text fails
+}
+
+func ifaceAgent(t *testing.T) (*Agent, *fakeIface, func() string) {
+	t.Helper()
+	private, _, err := profile.NewKeys()
+	if err != nil {
+		t.Fatal(err)
+	}
+	a := testAgent(t, "[Interface]\nPrivateKey = "+private+"\nAddress = 10.0.0.1/24, fd00::1/64\nListenPort = 51820\n\n[Peer]\nPublicKey = "+key('a')+"\nAllowedIPs = 10.0.0.2/32\n", nil, nil)
+	f := &fakeIface{private: private, port: 51820}
+	do := func(args []string) error {
+		c := strings.Join(args, " ")
+		f.calls = append(f.calls, c)
+		if f.fail != "" && strings.Contains(c, f.fail) {
+			return errors.New("broken")
+		}
+		return nil
+	}
+	a.state = func(context.Context, string) (*wgstate.Interface, error) {
+		pub, _ := profile.PublicKey(f.private)
+		return &wgstate.Interface{PublicKey: pub, ListenPort: f.port, Peers: []wgstate.Peer{{PublicKey: key('a'), AllowedIPs: []string{"10.0.0.2/32"}}}}, nil
+	}
+	a.runWG = func(_ context.Context, stdin string, args ...string) ([]byte, error) {
+		if err := do(args); err != nil {
+			return nil, err
+		}
+		switch {
+		case args[0] == "show":
+			return []byte(f.private + "\n"), nil
+		case args[2] == "listen-port":
+			f.port, _ = strconv.Atoi(args[3])
+		case args[2] == "private-key":
+			f.private = stdin
+		}
+		return nil, nil
+	}
+	a.runIP = func(_ context.Context, args ...string) error { return do(args) }
+	a.otherAddresses = func(string) ([]netip.Prefix, error) {
+		return []netip.Prefix{netip.MustParsePrefix("192.168.1.5/24")}, nil
+	}
+	a.AllowInterface(t.TempDir())
+	return a, f, func() string { b, _ := os.ReadFile(filepath.Join(a.dir, "wg0.conf")); return string(b) }
+}
+
+func TestChangeInterface(t *testing.T) {
+	a, f, file := ifaceAgent(t)
+	var logged bytes.Buffer
+	slog.SetDefault(slog.New(slog.NewTextHandler(&logged, nil)))
+	hash := func() string { return wgconf.Parse([]byte(file())).Hash }
+	oldKey, start := f.private, file()
+	pub, err := a.ChangeInterface(t.Context(), "wg0", InterfaceChange{FileHash: hash(), ListenPort: 443, Addresses: []string{"10.0.0.1/23", "fd00::1/64"}, ReplaceKey: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want, _ := profile.PublicKey(f.private); pub != want || f.private == oldKey || f.port != 443 {
+		t.Error(pub, f.port)
+	}
+	text := file()
+	for _, want := range []string{"ListenPort = 443\n", "Address = 10.0.0.1/23, fd00::1/64\n", "PrivateKey = " + f.private + "\n", "AllowedIPs = 10.0.0.2/32"} {
+		if !strings.Contains(text, want) {
+			t.Errorf("%q is missing", want)
+		}
+	}
+	all := strings.Join(f.calls, "\n")
+	if !strings.Contains(all, "address replace 10.0.0.1/23 dev wg0\naddress del 10.0.0.1/24 dev wg0") || strings.Contains(all, "fd00") {
+		t.Error(all)
+	}
+	if strings.Contains(all+logged.String(), f.private) || strings.Contains(all+logged.String(), oldKey) {
+		t.Error("a private key is in the arguments or in the log")
+	}
+	if kept, _ := filepath.Glob(filepath.Join(a.ifaceDir, "wg0-*.conf")); len(kept) != 1 {
+		t.Error("the old file isn't kept")
+	}
+	n := len(f.calls)
+	if _, err := a.ChangeInterface(t.Context(), "wg0", InterfaceChange{FileHash: hash(), ListenPort: 443}); err != nil || len(f.calls) != n {
+		t.Error("nothing to do, but something was done", err)
+	}
+
+	// Something breaks at the end: everything is as before.
+	a, f, file = ifaceAgent(t)
+	start, oldKey = file(), f.private
+	f.fail = "private-key /dev/stdin"
+	_, err = a.ChangeInterface(t.Context(), "wg0", InterfaceChange{FileHash: hash(), ListenPort: 443, Addresses: []string{"10.0.0.1/24"}, ReplaceKey: true})
+	wantCode(t, err, "change_undone")
+	if file() != start || f.port != 51820 || f.private != oldKey || !strings.Contains(strings.Join(f.calls, "\n"), "address replace fd00::1/64 dev wg0") {
+		t.Error("not undone:", f.port, f.calls)
+	}
+}
+
+func TestChangeInterfaceRefuses(t *testing.T) {
+	a, f, file := ifaceAgent(t)
+	hash := wgconf.Parse([]byte(file())).Hash
+	try := func(c InterfaceChange, code string) {
+		t.Helper()
+		if c.FileHash == "" {
+			c.FileHash = hash
+		}
+		_, err := a.ChangeInterface(t.Context(), "wg0", c)
+		wantCode(t, err, code)
+	}
+	for _, c := range []struct {
+		addr []string
+		code string
+	}{
+		{[]string{"10.0.0.1/32"}, "address_invalid"}, {[]string{"10.0.0.0/24"}, "address_invalid"}, {[]string{"x"}, "address_invalid"}, {[]string{"0.0.0.1/0"}, "address_invalid"}, {[]string{"127.0.0.1/8"}, "address_invalid"},
+		{[]string{"10.0.0.1/24", "10.0.0.3/16"}, "range_overlaps"}, {[]string{"192.168.0.1/16", "10.0.0.1/24"}, "range_overlaps"},
+		{[]string{"10.9.0.1/24"}, "range_in_use"}, {[]string{"10.0.0.2/24"}, "address_in_use"},
+	} {
+		try(InterfaceChange{Addresses: c.addr}, c.code)
+	}
+	try(InterfaceChange{ListenPort: 70000}, "port_invalid")
+	try(InterfaceChange{FileHash: "old", ListenPort: 1}, "file_changed")
+	if _, err := a.ChangeInterface(t.Context(), "eth0", InterfaceChange{}); err == nil {
+		t.Error("another interface")
+	}
+	// One protected device is enough: it would lose its connection too.
+	if err := a.Limit("", key('a'), ""); err != nil {
+		t.Fatal(err)
+	}
+	try(InterfaceChange{ListenPort: 1}, "limited_on_host")
+	a.limits = Limits{}
+	a.otherAddresses = func(string) ([]netip.Prefix, error) { return nil, errors.New("x") }
+	if _, err := a.ChangeInterface(t.Context(), "wg0", InterfaceChange{FileHash: hash, Addresses: []string{"10.0.0.1/23"}}); err == nil {
+		t.Error("went on without knowing the other networks")
+	}
+	if len(f.calls) != 0 {
+		t.Error("something was done:", f.calls)
+	}
+	// Keys loaded by a command would come back at the next start.
+	os.WriteFile(filepath.Join(a.dir, "wg0.conf"), []byte("[Interface]\nPostUp = load\n"), 0o600)
+	hash = wgconf.Parse([]byte(file())).Hash
+	try(InterfaceChange{ReplaceKey: true}, "private_key_elsewhere")
+	os.WriteFile(filepath.Join(a.dir, "wg0.conf"), []byte("[Interface]\nSaveConfig = true\n"), 0o600)
+	hash = wgconf.Parse([]byte(file())).Hash
+	try(InterfaceChange{ListenPort: 1}, "save_config_on")
+	a.ifaceDir = ""
+	try(InterfaceChange{ListenPort: 1}, "interface_change_not_permitted")
+	if p, err := otherAddresses("nothing"); err != nil || len(p) == 0 {
+		t.Error("at least lo has an address", p, err)
+	}
+}
+
+func TestInterfaceRequests(t *testing.T) {
+	a, f, file := ifaceAgent(t)
+	ask := func(path, body string) (int, string) {
+		w := httptest.NewRecorder()
+		a.Handler().ServeHTTP(w, httptest.NewRequest("POST", "/v1/interfaces/"+path, strings.NewReader(body)))
+		return w.Code, w.Body.String()
+	}
+	if c, b := ask("wg0/private-key", ""); c != 403 || strings.Contains(b, f.private) || !strings.Contains(b, "key_copy_not_permitted") {
+		t.Error(c, b)
+	}
+	a.AllowKeyCopy()
+	if c, b := ask("wg0/private-key", ""); c != 200 || !strings.Contains(b, f.private) {
+		t.Error(c, b)
+	}
+	if c, _ := ask("wg1/private-key", ""); c != 404 {
+		t.Error(c)
+	}
+	if c, _ := ask("wg0/settings", `{"post_up":"x"}`); c != 400 {
+		t.Error("an unknown field was accepted", c)
+	}
+	if c, b := ask("wg0/settings", `{"file_hash":"`+wgconf.Parse([]byte(file())).Hash+`","listen_port":7}`); c != 200 || !strings.Contains(b, "public_key") || strings.Contains(b, f.private) {
+		t.Error(c, b)
+	}
+	if c, _ := ask("wg0/settings", `{"file_hash":"x","listen_port":7}`); c != 409 {
+		t.Error(c)
+	}
+	f.private = base64.StdEncoding.EncodeToString([]byte("short"))
+	if c, _ := ask("wg0/private-key", ""); c != 409 {
+		t.Error(c)
+	}
+}

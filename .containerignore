@@ -1,0 +1,11 @@
+# not needed for building images
+.git
+docs
+deploy
+!deploy/licences.sh
+*.md
+web/node_modules
+web/dist
+internal/portal/page/*
+.env
+build

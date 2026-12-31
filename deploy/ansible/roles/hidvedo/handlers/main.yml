@@ -1,0 +1,59 @@
+# SPDX-License-Identifier: MPL-2.0
+---
+- name: Reload systemd
+  ansible.builtin.systemd_service:
+    daemon_reload: true
+
+- name: Restart the socket
+  ansible.builtin.systemd_service:
+    name: hidvedo-agent.socket
+    state: restarted
+    daemon_reload: true
+  when: not ansible_check_mode
+
+# Only stopped: the socket starts it again when the server asks.
+- name: Restart the agent
+  ansible.builtin.systemd_service:
+    name: hidvedo-agent.service
+    state: stopped
+    daemon_reload: true
+  when: not ansible_check_mode
+
+- name: Restart the connection
+  ansible.builtin.systemd_service:
+    name: hidvedo-agent-link.service
+    state: restarted
+    daemon_reload: true
+  when: not ansible_check_mode
+
+# podman never changes an existing network, so it is made again.
+- name: Make the network again # noqa: command-instead-of-module (four steps that belong together)
+  ansible.builtin.shell: |
+    systemctl daemon-reload
+    systemctl stop hidvedo.service hidvedo-network.service
+    if podman network exists hidvedo; then podman network rm hidvedo; fi
+  changed_when: true
+  when: not ansible_check_mode
+  notify: Restart the server
+
+- name: Restart the server
+  ansible.builtin.systemd_service:
+    name: hidvedo.service
+    state: restarted
+    daemon_reload: true
+  when: not ansible_check_mode
+
+- name: Restart the port of the portal
+  ansible.builtin.systemd_service:
+    name: hidvedo-portal.socket
+    state: restarted
+    daemon_reload: true
+  when: not ansible_check_mode
+
+# Only stopped: the next visitor starts it again.
+- name: Restart the portal
+  ansible.builtin.systemd_service:
+    name: hidvedo-portal.service
+    state: stopped
+    daemon_reload: true
+  when: not ansible_check_mode

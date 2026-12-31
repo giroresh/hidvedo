@@ -1,0 +1,220 @@
+---
+argument_specs:
+  main:
+    short_description: Installs HídVédő (server and agent) on a WireGuard host
+    description:
+      - Needs systemd and an existing WireGuard interface, and podman for O(hidvedo_mode=container).
+      - Never changes WireGuard files, tunnels, firewall, proxy or DNS.
+    options:
+      hidvedo_state:
+        description: V(absent) removes the programs. Tunnels keep running, and the data stays unless O(hidvedo_remove_data) is set.
+        choices: [present, absent]
+        default: present
+      hidvedo_mode:
+        description:
+          - Server as a container (quadlet) or as a plain systemd service. The agent is always a service.
+          - V(agent) installs only the agent, for a WireGuard server that is looked after by HídVédő on another computer. Needs O(hidvedo_join_address).
+        choices: [container, service, agent]
+        default: container
+      hidvedo_image:
+        description: Image of the server. It is fetched from its registry unless O(hidvedo_image_archive) is set.
+        default: localhost/hidvedo:0.0.1
+      hidvedo_image_archive:
+        description: File with the image on the computer that runs Ansible, made by C(deploy/build.sh).
+        default: ""
+      hidvedo_server_binary:
+        description: File with the server program, for O(hidvedo_mode=service).
+        default: ""
+      hidvedo_agent_binary:
+        description: File with the agent program on the computer that runs Ansible. Needed.
+        default: ""
+      hidvedo_agent_interfaces:
+        description: Interfaces the agent may look at, for example C([wg0]). They must exist. Needed, unless O(hidvedo_agent_create) names one.
+        type: list
+        elements: str
+        default: []
+      hidvedo_agent_create:
+        description:
+          - Interfaces that admins may create in the page, for example C([wg1]). No others are possible.
+          - With O(hidvedo_agent_range), the range of the new interface must be in there too.
+        type: list
+        elements: str
+        default: []
+      hidvedo_agent_change:
+        description: Lets the tool add, pause and remove devices. Without it, people get the lines and add them by hand.
+        type: bool
+        default: false
+      hidvedo_agent_guests:
+        description: Lets the tool hold guests back with its own nftables table, which can only block. Without it, what a guest may reach is only a wish.
+        type: bool
+        default: false
+      hidvedo_agent_interface:
+        description: Lets the tool change port, ranges and key of an interface. Not possible while O(hidvedo_agent_range) or O(hidvedo_agent_protected) is set.
+        type: bool
+        default: false
+      hidvedo_agent_key_copy:
+        description: Lets the agent hand over the private key of an interface, so that a copy can be stored for a lost host.
+        type: bool
+        default: false
+      hidvedo_agent_search:
+        description: Lets the tool read messages of WireGuard and switch on detailed ones for at most 10 minutes, to find out why a device doesn't connect.
+        type: bool
+        default: false
+      hidvedo_agent_range:
+        description: The tool may only touch devices whose addresses are all in these ranges. Empty means all devices.
+        type: list
+        elements: str
+        default: []
+      hidvedo_agent_protected:
+        description: Public keys of devices the tool must never touch.
+        type: list
+        elements: str
+        default: []
+      hidvedo_agent_networks:
+        description: Private networks that may be connected through a device, such as V(192.168.50.0/24). Empty means none.
+        type: list
+        elements: str
+        default: []
+      hidvedo_join_address:
+        description:
+          - Where HídVédő on another computer takes calls of agents, for example C(vpn.example.com:8734). Its value O(hidvedo_agents_address).
+          - This server then calls it and is looked after from there. If empty, there is no such connection.
+        default: ""
+      hidvedo_join_code:
+        description: Code from the page there. Only used once; afterwards, leave it out. A new code makes this server join again.
+        default: ""
+      hidvedo_agents_listen:
+        description:
+          - Address and port where agents of other WireGuard servers may call, for example C(0.0.0.0:8734). If empty, only this server is looked after.
+          - They must reach it directly. A proxy that decrypts the connection doesn't work.
+        default: ""
+      hidvedo_agents_address:
+        description: The same place as the other servers see it, for example C(vpn.example.com:8734). Needed with O(hidvedo_agents_listen).
+        default: ""
+      hidvedo_listen:
+        description: Address and port of the page on the host.
+        default: "127.0.0.1:8733"
+      hidvedo_public_url:
+        description: Address in the browser. Needed for passkeys and the login service.
+        default: ""
+      hidvedo_tls:
+        description: V(none) only behind a proxy with HTTPS on the same computer.
+        choices: [generated, files, none]
+        default: generated
+      hidvedo_tls_cert:
+        description: Your certificate on the host, for O(hidvedo_tls=files). A container also needs its folder, see O(hidvedo_container_options).
+        default: ""
+      hidvedo_tls_key:
+        description: Its private key. Only the path is stored.
+        default: ""
+      hidvedo_names:
+        description: More names for the generated certificate.
+        type: list
+        elements: str
+        default: []
+      hidvedo_trusted_proxies:
+        description: Addresses of your proxy as the server sees them. For the container that is the first address of O(hidvedo_container_subnet).
+        type: list
+        elements: str
+        default: []
+      hidvedo_database_url:
+        description:
+          - PostgreSQL instead of SQLite, for example V(postgres://hidvedo@db.example.com/hidvedo?sslmode=verify-full), without a password.
+          - The empty database and its user must exist. The first start moves the data from SQLite there.
+          - For a socket in a container, also make its folder visible, see O(hidvedo_container_options).
+        default: ""
+      hidvedo_database_password:
+        description: Password of the database user. Take it from Ansible Vault or a secret management tool.
+        default: ""
+      hidvedo_oidc_issuer:
+        description: Address of your login service. Empty switches it off.
+        default: ""
+      hidvedo_oidc_name:
+        description: Text on the button.
+        default: Single sign-on
+      hidvedo_oidc_client_id:
+        description: Name of this tool in the login service.
+        default: ""
+      hidvedo_oidc_client_secret:
+        description: Its secret. Take it from Ansible Vault or a secret management tool.
+        default: ""
+      hidvedo_oidc_groups_claim:
+        description: Field with the groups.
+        default: groups
+      hidvedo_oidc_admin_group:
+        description: Its people are admins.
+        default: ""
+      hidvedo_oidc_user_group:
+        description: Only its people may log in. Empty lets in everyone of the login service.
+        default: ""
+      hidvedo_ldap_start_tls:
+        description: Encrypt the connection of an address with V(ldap://).
+        type: bool
+        default: false
+      hidvedo_ldap_address:
+        description:
+          - Address of your LDAP server, V(ldaps://ldap.example.com), or V(ldap://) with O(hidvedo_ldap_start_tls).
+          - Empty switches it off, or leaves it to the page.
+        default: ""
+      hidvedo_ldap_bind_dn:
+        description: Account that may search. It only needs to read.
+        default: ""
+      hidvedo_ldap_password:
+        description: Its password. Take it from Ansible Vault or a secret management tool.
+        default: ""
+      hidvedo_ldap_base_dn:
+        description: People are below this place.
+        default: ""
+      hidvedo_ldap_login_attribute:
+        description: What people type as their name. With Active Directory V(sAMAccountName).
+        default: uid
+      hidvedo_ldap_group_base_dn:
+        description: Only needed if people do not have the attribute memberOf.
+        default: ""
+      hidvedo_ldap_admin_group:
+        description: Its people are admins. A name or a whole DN.
+        default: ""
+      hidvedo_ldap_user_group:
+        description: Only its people may log in. Empty lets in everyone who is found.
+        default: ""
+      hidvedo_ldap_ca_file:
+        description: Own certificate authority of the LDAP server, a path on the host.
+        default: ""
+      hidvedo_portal:
+        description:
+          - Also installs the guest portal. It only serves one-time links and has no network of its own.
+          - Needs tls.crt and tls.key in /etc/hidvedo/portal-tls on the host.
+        type: bool
+        default: false
+      hidvedo_portal_url:
+        description: Address of the portal in the links, for example V(https://share.example.com:8443).
+        default: ""
+      hidvedo_portal_listen:
+        description: Port of the portal, or address and port. This role doesn't open it in the firewall.
+        default: "8443"
+      hidvedo_portal_trusted_proxies:
+        description: Addresses of a proxy in front of the portal.
+        type: list
+        elements: str
+        default: []
+      hidvedo_portal_image:
+        description: Image of the portal.
+        default: localhost/hidvedo-portal:0.0.1
+      hidvedo_portal_image_archive:
+        description: File with this image, made by C(deploy/build.sh).
+        default: ""
+      hidvedo_portal_binary:
+        description: File with the program, for O(hidvedo_mode=service).
+        default: ""
+      hidvedo_container_subnet:
+        description: Own network of the container. Other containers can't reach it. Must be unused on the host.
+        default: 10.89.73.0/24
+      hidvedo_container_options:
+        description: More lines for the C([Container]) part, for example C(AddHost=login.example.com:host-gateway).
+        type: list
+        elements: str
+        default: []
+      hidvedo_remove_data:
+        description: With O(hidvedo_state=absent), also deletes the database and the master key. Stored profiles are lost.
+        type: bool
+        default: false

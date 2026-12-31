@@ -1,0 +1,63 @@
+# -> /etc/systemd/system/hidvedo-agent-link.service
+#
+# Only for a WireGuard server that is looked after by HídVédő on ANOTHER computer.
+# It calls HídVédő and passes its questions on to the agent of this computer. So
+# the agent itself, which has root rights, needs no network. What it may do is
+# still decided by the files in agent-permissions/ here.
+#
+# First: hidvedo-agent join vpn.example.com:8734
+# To cut the connection at any time: systemctl disable --now hidvedo-agent-link
+[Unit]
+Description=HídVédő agent, connection to HídVédő on another computer
+Requires=hidvedo-agent.socket
+After=hidvedo-agent.socket network-online.target
+Wants=network-online.target
+ConditionPathExists=/var/lib/hidvedo-link/link.json
+
+[Service]
+Type=notify
+ExecStart=/usr/local/bin/hidvedo-agent link
+User=hidvedo-link
+# may talk to the agent
+SupplementaryGroups=hidvedo
+Restart=always
+RestartSec=5
+MemoryMax=64M
+
+# ---- rights: none
+CapabilityBoundingSet=
+NoNewPrivileges=true
+UMask=0077
+ReadOnlyPaths=/var/lib/hidvedo-link
+
+# ---- files
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+PrivateDevices=true
+InaccessiblePaths=-/etc/wireguard -/var/lib/hidvedo-agent
+
+# ---- system
+PrivateUsers=true
+ProtectProc=invisible
+ProcSubset=pid
+ProtectClock=true
+ProtectHostname=true
+ProtectControlGroups=true
+ProtectKernelLogs=true
+ProtectKernelModules=true
+ProtectKernelTunables=true
+LockPersonality=true
+MemoryDenyWriteExecute=true
+RestrictNamespaces=true
+RestrictRealtime=true
+RestrictSUIDSGID=true
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallFilter=~@privileged @resources
+
+# ---- network: the internet, and the socket of the agent
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,2359 @@
+openapi: 3.2.1
+info:
+  title: HídVédő API
+  version: 0.0.1
+  license: {name: MPL-2.0, identifier: MPL-2.0}
+  description: |
+    Manage plain WireGuard: devices, access, profiles and sharing.
+
+    The web page uses the same API.
+
+    ## Quick start
+    ```
+    curl -H "Authorization: Bearer $HIDVEDO_TOKEN" https://hidvedo.example.com/api/v1/peers
+    ```
+
+    ## Good to know
+    - **Tokens** have only the scopes you choose and end after one year at the latest.
+    - **Automation:** set your own `external_id` and use `PUT /peers-by-external-id/{external_id}`. Running it twice changes nothing the second time.
+    - **Test run:** `?dry_run=true` checks everything and shows the result, but changes nothing.
+    - **Two people at once:** send the `ETag` you got as `If-Match`. If someone was faster, you get `412` instead of overwriting their change.
+    - **Repeat safely:** send an `Idempotency-Key` with `POST`. The same key within 24 hours gives the same answer and creates nothing twice. Answers with secrets are never kept for this; a repeat then gives the device without its profile.
+    - **Errors** follow RFC 9457. Use `code`, it never changes. `detail` is English help for people.
+    - **Secrets** only appear in answers marked with *Contains secrets*. Each access is recorded in the activity log.
+    - **Commands** (`PostUp` and similar) can't be set through this API. They would run as root on the WireGuard host.
+servers:
+  - url: /api/v1
+tags:
+  - {name: Peers, description: Everything that connects to an interface. The page calls them devices.}
+  - {name: Profiles, description: WireGuard profiles of peers}
+  - {name: Share links, description: One-time links for people without access to the secret management tool}
+  - {name: Connection, description: Live state and search for errors}
+  - {name: Interfaces, description: WireGuard interfaces and their hosts}
+  - {name: Networks and services, description: What peers may reach}
+  - {name: Users and groups}
+  - {name: API tokens}
+  - {name: Login}
+  - {name: Setup, description: Only usable until the setup is finished}
+  - {name: System}
+security:
+  - session: []
+  - token: []
+
+paths:
+  /peers:
+    get:
+      operationId: listPeers
+      tags: [Peers]
+      summary: List peers
+      description: Members only see their own.
+      security: [{session: []}, {token: ['peers:read']}]
+      parameters:
+        - {$ref: '#/components/parameters/Limit'}
+        - {$ref: '#/components/parameters/Cursor'}
+        - {name: interface_id, in: query, schema: {$ref: '#/components/schemas/Id'}}
+        - {name: kind, in: query, schema: {$ref: '#/components/schemas/PeerKind'}}
+        - {name: state, in: query, schema: {$ref: '#/components/schemas/PeerState'}}
+        - {name: owner_id, in: query, schema: {$ref: '#/components/schemas/Id'}}
+        - {name: group_id, in: query, schema: {$ref: '#/components/schemas/Id'}}
+        - {name: needs_import, in: query, description: Only peers that need a new profile, schema: {type: boolean}}
+        - {name: q, in: query, description: Search in the name, schema: {type: string, maxLength: 100}}
+      responses:
+        '200':
+          description: One page of peers
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items, next_cursor]
+                properties:
+                  items: {type: array, items: {$ref: '#/components/schemas/Peer'}}
+                  next_cursor: {$ref: '#/components/schemas/NextCursor'}
+        default: {$ref: '#/components/responses/Problem'}
+    post:
+      operationId: createPeer
+      tags: [Peers]
+      summary: Add a peer
+      description: |
+        Missing values such as the address are filled in. All values are checked first, so a
+        profile with missing parts can't be created.
+      security: [{session: []}, {token: ['peers:write']}]
+      parameters:
+        - {$ref: '#/components/parameters/DryRun'}
+        - {$ref: '#/components/parameters/IdempotencyKey'}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/PeerInput'}
+            examples:
+              phone:
+                summary: Phone that may reach everything
+                value:
+                  interface_id: 0198f1c2-0000-7000-8000-000000000001
+                  kind: phone
+                  name: Anna's phone
+                  owner: {type: user, id: 0198f1c2-0000-7000-8000-0000000000aa}
+                  access: {mode: everything}
+                  key: {origin: server}
+              server_own_key:
+                summary: Server that made its own key
+                value:
+                  external_id: web-01.example.com
+                  interface_id: 0198f1c2-0000-7000-8000-000000000001
+                  kind: server
+                  name: web-01
+                  owner: {type: group, id: 0198f1c2-0000-7000-8000-0000000000bb}
+                  access: {mode: selected, service_ids: [0198f1c2-0000-7000-8000-0000000000cc]}
+                  key: {origin: device, public_key: AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=}
+      responses:
+        '200':
+          description: Test run, nothing was created
+          content: {application/json: {schema: {$ref: '#/components/schemas/PeerResult'}}}
+        '201':
+          description: Created
+          headers:
+            Location: {schema: {type: string}}
+            ETag: {$ref: '#/components/headers/ETag'}
+          content: {application/json: {schema: {$ref: '#/components/schemas/PeerResult'}}}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '422': {$ref: '#/components/responses/Invalid'}
+        default: {$ref: '#/components/responses/Problem'}
+
+  /peers-by-external-id/{external_id}:
+    parameters:
+      - {name: external_id, in: path, required: true, schema: {$ref: '#/components/schemas/ExternalId'}}
+    get:
+      operationId: getPeerByExternalId
+      tags: [Peers]
+      summary: Show a peer by your own ID
+      security: [{session: []}, {token: ['peers:read']}]
+      responses:
+        '200': {$ref: '#/components/responses/Peer'}
+        default: {$ref: '#/components/responses/Problem'}
+    put:
+      operationId: putPeerByExternalId
+      tags: [Peers]
+      summary: Create or update a peer (for automation)
+      description: |
+        Made for Ansible and similar tools. Creates the peer or brings it to the described state.
+        `changed` in the answer says whether something was different. The key of an existing peer
+        is only replaced if you send another `public_key`.
+      security: [{session: []}, {token: ['peers:write']}]
+      parameters:
+        - {$ref: '#/components/parameters/DryRun'}
+      requestBody:
+        required: true
+        content: {application/json: {schema: {$ref: '#/components/schemas/PeerInput'}}}
+      responses:
+        '200':
+          description: Already existed, updated if needed. Also the answer to a test run.
+          content: {application/json: {schema: {$ref: '#/components/schemas/PeerResult'}}}
+        '201':
+          description: Created
+          content: {application/json: {schema: {$ref: '#/components/schemas/PeerResult'}}}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '422': {$ref: '#/components/responses/Invalid'}
+        default: {$ref: '#/components/responses/Problem'}
+    delete:
+      operationId: deletePeerByExternalId
+      tags: [Peers]
+      summary: Remove a peer by your own ID
+      description: Also answers `204` if it doesn't exist, so that it can be repeated.
+      security: [{session: []}, {token: ['peers:write']}]
+      responses:
+        '204': {description: Removed}
+        default: {$ref: '#/components/responses/Problem'}
+
+  /peers/{peer_id}:
+    parameters:
+      - {$ref: '#/components/parameters/PeerId'}
+    get:
+      operationId: getPeer
+      tags: [Peers]
+      summary: Show a peer
+      security: [{session: []}, {token: ['peers:read']}]
+      responses:
+        '200': {$ref: '#/components/responses/Peer'}
+        default: {$ref: '#/components/responses/Problem'}
+    patch:
+      operationId: updatePeer
+      tags: [Peers]
+      summary: Change a peer
+      description: Admins only. Only the fields sent are changed. `profile.needs_import` in the answer says whether the device needs a new profile.
+      security: [{session: []}, {token: ['peers:write']}]
+      parameters:
+        - {$ref: '#/components/parameters/IfMatch'}
+        - {$ref: '#/components/parameters/DryRun'}
+      requestBody:
+        required: true
+        content: {application/json: {schema: {$ref: '#/components/schemas/PeerPatch'}}}
+      responses:
+        '200': {$ref: '#/components/responses/Peer'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '412': {$ref: '#/components/responses/Outdated'}
+        '422': {$ref: '#/components/responses/Invalid'}
+        default: {$ref: '#/components/responses/Problem'}
+    delete:
+      operationId: deletePeer
+      tags: [Peers]
+      summary: Remove a peer
+      description: Removes it from WireGuard at once and deletes its stored profile with all old versions.
+      security: [{session: []}, {token: ['peers:write']}]
+      responses:
+        '204': {description: Removed}
+        default: {$ref: '#/components/responses/Problem'}
+
+  /peers/{peer_id}/pause:
+    parameters:
+      - {$ref: '#/components/parameters/PeerId'}
+    post:
+      operationId: pausePeer
+      tags: [Peers]
+      summary: Pause a peer
+      description: The server stops accepting it at once. The WireGuard app on the device still shows "on", because WireGuard has no message for this.
+      security: [{session: []}, {token: ['peers:write']}]
+      responses:
+        '200': {$ref: '#/components/responses/Peer'}
+        default: {$ref: '#/components/responses/Problem'}
+  /peers/{peer_id}/resume:
+    parameters:
+      - {$ref: '#/components/parameters/PeerId'}
+    post:
+      operationId: resumePeer
+      tags: [Peers]
+      summary: Resume a paused peer
+      description: Members can only resume their own peers, and not if an admin paused them.
+      security: [{session: []}, {token: ['peers:write']}]
+      responses:
+        '200': {$ref: '#/components/responses/Peer'}
+        default: {$ref: '#/components/responses/Problem'}
+  /peers/{peer_id}/replace-key:
+    parameters:
+      - {$ref: '#/components/parameters/PeerId'}
+    post:
+      operationId: replacePeerKey
+      tags: [Peers]
+      summary: Replace the key
+      description: For lost devices. The old key stops working at once, and open share links are withdrawn.
+      security: [{session: []}, {token: ['peers:write']}]
+      parameters:
+        - {$ref: '#/components/parameters/IdempotencyKey'}
+      requestBody:
+        required: true
+        content: {application/json: {schema: {$ref: '#/components/schemas/ReplaceKey'}}}
+      responses:
+        '200':
+          description: The peer. If keys aren't stored, also `profile_once`.
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - {$ref: '#/components/schemas/Peer'}
+                  - {type: object, properties: {profile_once: {type: string, description: See `PeerResult`}}}
+        '422': {$ref: '#/components/responses/Invalid'}
+        default: {$ref: '#/components/responses/Problem'}
+
+  /peers/{peer_id}/profile:
+    parameters:
+      - {$ref: '#/components/parameters/PeerId'}
+    get:
+      operationId: getPeerProfile
+      tags: [Profiles]
+      summary: Open the profile
+      description: |
+        **Contains secrets.** Choose the format with `Accept`: the file for `wg-quick`, a QR code
+        or single values. Every access is logged. Servers should rather read their profile
+        from the secret management tool directly.
+
+        If the private key isn't stored, the line `PrivateKey` is missing, and there is no QR code.
+      security: [{session: []}, {token: ['profiles:read']}]
+      parameters:
+        - {name: hide_keys, in: query, description: Show dots instead of the keys. This isn't logged., schema: {type: boolean, default: false}}
+      responses:
+        '200':
+          description: The profile
+          headers:
+            Cache-Control: {description: Always `no-store`, schema: {type: string, const: no-store}}
+          content:
+            text/plain:
+              schema: {type: string}
+              example: |
+                [Interface]
+                PrivateKey = ...
+                Address = 10.0.0.7/32
+
+                [Peer]
+                PublicKey = ...
+                Endpoint = vpn.example.com:51820
+                AllowedIPs = 10.0.0.0/24
+                PersistentKeepalive = 25
+            image/svg+xml:
+              schema: {type: string}
+            application/json:
+              schema: {$ref: '#/components/schemas/Profile'}
+        default: {$ref: '#/components/responses/Problem'}
+  /peers/{peer_id}/profile/confirm:
+    parameters:
+      - {$ref: '#/components/parameters/PeerId'}
+    post:
+      operationId: confirmPeerProfile
+      tags: [Profiles]
+      summary: Confirm that the device has the newest profile
+      security: [{session: []}, {token: ['peers:write']}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [version]
+              properties:
+                version: {type: integer, minimum: 1}
+      responses:
+        '200': {$ref: '#/components/responses/Peer'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        default: {$ref: '#/components/responses/Problem'}
+
+  /peers/{peer_id}/share-links:
+    parameters:
+      - {$ref: '#/components/parameters/PeerId'}
+    get:
+      operationId: listShareLinks
+      tags: [Share links]
+      summary: List the links of a peer
+      security: [{session: []}, {token: ['share:write']}]
+      responses:
+        '200':
+          description: All links, without the secret parts
+          content:
+            application/json:
+              schema: {type: array, items: {$ref: '#/components/schemas/ShareLink'}}
+        default: {$ref: '#/components/responses/Problem'}
+    post:
+      operationId: createShareLink
+      tags: [Share links]
+      summary: Create a one-time link
+      description: |
+        **Contains secrets.** Link and code are only shown in this answer. Send them in two different
+        ways, for example the link by mail and the code by phone. Another open link of the same peer is
+        withdrawn. The peer must have a stored profile. A new key of the peer also withdraws the link.
+      security: [{session: []}, {token: ['share:write']}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              properties:
+                valid_for_seconds: {type: integer, minimum: 300, maximum: 604800, default: 86400}
+      responses:
+        '201':
+          description: Created
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [link, url, code, outside]
+                properties:
+                  link: {$ref: '#/components/schemas/ShareLink'}
+                  url: {type: string, format: uri}
+                  code: {type: string}
+                  outside: {type: boolean, description: 'true: the link leads to the guest portal, false: only to this page'}
+        default: {$ref: '#/components/responses/Problem'}
+  /share-links/{link_id}:
+    parameters:
+      - {name: link_id, in: path, required: true, schema: {$ref: '#/components/schemas/Id'}}
+    delete:
+      operationId: withdrawShareLink
+      tags: [Share links]
+      summary: Withdraw a link
+      security: [{session: []}, {token: ['share:write']}]
+      responses:
+        '204': {description: The link no longer works}
+        default: {$ref: '#/components/responses/Problem'}
+
+  /share/info:
+    post:
+      operationId: getShareInfo
+      tags: [Share links]
+      summary: State of a one-time link
+      description: Says nothing about the peer. Also available through the guest portal, like the next two.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [token]
+              properties:
+                token: {type: string, description: 'The part of the link behind `#`'}
+      responses:
+        '200':
+          description: The state
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [state, attempts_left, expires_at, brand]
+                properties:
+                  brand: {$ref: '#/components/schemas/Brand'}
+                  state: {type: string, enum: [open, used, expired, withdrawn, blocked]}
+                  attempts_left: {type: integer}
+                  expires_at: {type: string, format: date-time}
+        default: {$ref: '#/components/responses/Problem'}
+  /share/open:
+    post:
+      operationId: openShareLink
+      tags: [Share links]
+      summary: Open a one-time link
+      description: |
+        **Contains secrets.** Works once. A wrong code answers `link_code_wrong` and costs one of five attempts.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [token, code]
+              properties:
+                token: {type: string, description: 'The part of the link behind `#`'}
+                code: {type: string, description: Capital or small letters, with or without hyphen}
+      responses:
+        '200':
+          description: The profile
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [name, kind, profile, qr, by]
+                properties:
+                  name: {$ref: '#/components/schemas/Name'}
+                  kind: {$ref: '#/components/schemas/PeerKind'}
+                  profile: {type: string, description: Complete text for `wg-quick`}
+                  qr: {type: [string, 'null'], description: 'QR code as SVG. `null` if only the device knows its private key'}
+                  by: {type: string, description: Who made the link}
+        '410':
+          description: 'Used, expired, withdrawn or blocked: `link_used`, `link_expired`, `link_withdrawn`, `link_blocked`'
+          content: {application/problem+json: {schema: {$ref: '#/components/schemas/Problem'}}}
+        default: {$ref: '#/components/responses/Problem'}
+  /share/connection:
+    post:
+      operationId: watchShareLink
+      tags: [Share links]
+      summary: Did the device connect after the link was opened?
+      description: Only within one hour after the link was used.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [token, code]
+              properties:
+                token: {type: string, description: 'The part of the link behind `#`'}
+                code: {type: string, description: Capital or small letters, with or without hyphen}
+      responses:
+        '200':
+          description: The answer
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [connected]
+                properties:
+                  connected: {type: boolean}
+        default: {$ref: '#/components/responses/Problem'}
+
+  /peers/{peer_id}/connection:
+    parameters:
+      - {$ref: '#/components/parameters/PeerId'}
+    get:
+      operationId: getPeerConnection
+      tags: [Connection]
+      summary: Live state of a peer
+      security: [{session: []}, {token: ['peers:read']}]
+      responses:
+        '200':
+          description: State as seen by the WireGuard host
+          content: {application/json: {schema: {$ref: '#/components/schemas/Connection'}}}
+        default: {$ref: '#/components/responses/Problem'}
+  /peers/{peer_id}/diagnoses:
+    parameters:
+      - {$ref: '#/components/parameters/PeerId'}
+    post:
+      operationId: startDiagnosis
+      tags: [Connection]
+      summary: Search for the reason why a peer doesn't connect
+      description: |
+        Admins only. With `debug_logging: true`, the agent switches on debug logging for this time, 10 minutes
+        at most. This affects all WireGuard interfaces of the host, and IP addresses of devices then
+        appear in its system log. Needs both permissions of the agent, otherwise `debug_not_permitted` or
+        `logs_not_permitted`. Only one search at a time: a new one ends the old one. It also ends when nobody
+        asks for the result for a minute.
+      security: [{session: []}, {token: ['diagnoses:write']}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [debug_logging]
+              properties:
+                debug_logging: {type: boolean, description: Your consent to switch on debug logging}
+                duration_seconds: {type: integer, minimum: 30, maximum: 600, default: 120}
+      responses:
+        '202':
+          description: Started
+          content: {application/json: {schema: {$ref: '#/components/schemas/Diagnosis'}}}
+        '409': {$ref: '#/components/responses/Conflict'}
+        default: {$ref: '#/components/responses/Problem'}
+  /diagnoses/{diagnosis_id}:
+    parameters:
+      - {name: diagnosis_id, in: path, required: true, schema: {$ref: '#/components/schemas/Id'}}
+    get:
+      operationId: getDiagnosis
+      tags: [Connection]
+      summary: Result of a search
+      security: [{session: []}, {token: ['diagnoses:write']}]
+      responses:
+        '200':
+          description: State and findings so far
+          content: {application/json: {schema: {$ref: '#/components/schemas/Diagnosis'}}}
+        default: {$ref: '#/components/responses/Problem'}
+    delete:
+      operationId: stopDiagnosis
+      tags: [Connection]
+      summary: Stop a search and switch off debug logging
+      security: [{session: []}, {token: ['diagnoses:write']}]
+      responses:
+        '204': {description: Stopped}
+        default: {$ref: '#/components/responses/Problem'}
+  /hosts:
+    get:
+      operationId: listHosts
+      tags: [Interfaces]
+      summary: List WireGuard hosts and their agents
+      security: [{session: []}, {token: ['interfaces:read']}]
+      responses:
+        '200':
+          description: All hosts
+          content: {application/json: {schema: {type: array, items: {$ref: '#/components/schemas/Host'}}}}
+        default: {$ref: '#/components/responses/Problem'}
+    post:
+      operationId: enrolHost
+      tags: [Interfaces]
+      summary: Add another WireGuard server
+      description: |
+        **Contains secrets.** The answer has a code with which the agent of the new server joins once, within an hour.
+        Needs a fresh login, so it isn't possible with an API token. `409 agents_not_enabled`: HIDVEDO_AGENTS_LISTEN and HIDVEDO_AGENTS_ADDRESS aren't set.
+      security: [{session: []}]
+      requestBody:
+        required: true
+        content: {application/json: {schema: {$ref: '#/components/schemas/HostInput'}}}
+      responses:
+        '201': {$ref: '#/components/responses/JoinCode'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '422': {$ref: '#/components/responses/Invalid'}
+        default: {$ref: '#/components/responses/Problem'}
+  /hosts/{host_id}:
+    parameters:
+      - {$ref: '#/components/parameters/HostId'}
+    patch:
+      operationId: renameHost
+      tags: [Interfaces]
+      summary: Change the shown name of a server
+      security: [{session: []}]
+      requestBody:
+        required: true
+        content: {application/json: {schema: {$ref: '#/components/schemas/HostInput'}}}
+      responses:
+        '200':
+          description: Changed
+          content: {application/json: {schema: {$ref: '#/components/schemas/Host'}}}
+        '422': {$ref: '#/components/responses/Invalid'}
+        default: {$ref: '#/components/responses/Problem'}
+    delete:
+      operationId: deleteHost
+      tags: [Interfaces]
+      summary: Forget a server
+      description: |
+        Its agent can't connect any more, and its networks and services are removed from the lists. WireGuard on it keeps running.
+        First release its interfaces. Needs a fresh login.
+      security: [{session: []}]
+      responses:
+        '204': {description: Forgotten}
+        '409': {$ref: '#/components/responses/Conflict'}
+        default: {$ref: '#/components/responses/Problem'}
+  /hosts/{host_id}/join-code:
+    parameters:
+      - {$ref: '#/components/parameters/HostId'}
+    post:
+      operationId: newJoinCode
+      tags: [Interfaces]
+      summary: Make a new code for joining
+      description: |
+        **Contains secrets.** Replaces the code before. For example after installing the server again: once the new agent joined, the old one can't connect any more. Needs a fresh login.
+      security: [{session: []}]
+      responses:
+        '201': {$ref: '#/components/responses/JoinCode'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        default: {$ref: '#/components/responses/Problem'}
+  /interfaces:
+    get:
+      operationId: listInterfaces
+      tags: [Interfaces]
+      summary: List interfaces
+      security: [{session: []}, {token: ['interfaces:read']}]
+      responses:
+        '200':
+          description: All managed interfaces
+          content: {application/json: {schema: {type: array, items: {$ref: '#/components/schemas/Interface'}}}}
+        default: {$ref: '#/components/responses/Problem'}
+    post:
+      operationId: createInterface
+      tags: [Interfaces]
+      summary: Create a new interface
+      description: |
+        Makes the WireGuard file with a new key on the host and starts the interface, also after a restart of the computer.
+        Only names listed in `creatable_interfaces` of the host are possible; the admin of the host names them. Needs a fresh login, so it isn't possible with an API token.
+      security: [{session: []}]
+      requestBody:
+        required: true
+        content: {application/json: {schema: {$ref: '#/components/schemas/InterfaceInput'}}}
+      responses:
+        '201':
+          description: Created and running
+          content: {application/json: {schema: {$ref: '#/components/schemas/Interface'}}}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '422': {$ref: '#/components/responses/Invalid'}
+        default: {$ref: '#/components/responses/Problem'}
+  /interfaces/import:
+    post:
+      operationId: importInterface
+      tags: [Interfaces]
+      summary: Take over an existing interface
+      description: |
+        Reads the file on the host. Nothing is changed there and no connection is interrupted.
+        Use `dry_run=true` first to see peers and warnings.
+      security: [{session: []}, {token: ['interfaces:write']}]
+      parameters:
+        - {$ref: '#/components/parameters/DryRun'}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [host_id, name, endpoint]
+              properties:
+                host_id: {$ref: '#/components/schemas/Id'}
+                name: {$ref: '#/components/schemas/InterfaceName'}
+                endpoint: {type: string, description: 'As in `Endpoint`. May be empty in a test run.'}
+                dns: {$ref: '#/components/schemas/DNS'}
+                peer_names:
+                  type: object
+                  description: Names for the peers, by public key
+                  additionalProperties: {$ref: '#/components/schemas/Name'}
+      responses:
+        '200':
+          description: Taken over, or the result of the test run
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [interface, peers, warnings]
+                properties:
+                  interface: {$ref: '#/components/schemas/Interface'}
+                  peers: {type: array, items: {$ref: '#/components/schemas/Peer'}}
+                  warnings: {type: array, items: {$ref: '#/components/schemas/Notice'}}
+              example:
+                interface:
+                  id: 0198f1c2-0000-7000-8000-000000000001
+                  host_id: 0198f1c2-0000-7000-8000-000000000002
+                  name: wg0
+                  public_key: AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=
+                  listen_port: 51820
+                  endpoint: vpn.example.com:51820
+                  dns: [10.0.0.1]
+                  ranges: [10.0.0.0/24]
+                  commands: ["PostUp = /etc/wireguard/up.sh"]
+                  in_sync: true
+                peers: []
+                warnings:
+                  - {code: import_commands_read_only, detail: "This file contains commands that run as root. They stay, but can't be edited here.", params: {lines: [PostUp]}}
+        default: {$ref: '#/components/responses/Problem'}
+  /interfaces/{interface_id}:
+    parameters:
+      - {$ref: '#/components/parameters/InterfaceId'}
+    get:
+      operationId: getInterface
+      tags: [Interfaces]
+      summary: Show an interface
+      security: [{session: []}, {token: ['interfaces:read']}]
+      responses:
+        '200':
+          description: The interface
+          headers:
+            ETag: {$ref: '#/components/headers/ETag'}
+          content: {application/json: {schema: {$ref: '#/components/schemas/Interface'}}}
+        default: {$ref: '#/components/responses/Problem'}
+    patch:
+      operationId: updateInterface
+      tags: [Interfaces]
+      summary: Change an interface
+      description: |
+        `affected_peers` lists all peers that need a new profile because of this change, with the
+        reason. Use `dry_run=true` to see the list and the warnings before.
+
+        Port, ranges and key are changed on the host at once. This needs its own permission of the agent, and
+        isn't possible while the settings of the agent protect devices. If the port in `endpoint` was
+        the same as `listen_port`, it follows. In each range, our own address stays if it still fits;
+        otherwise it is the first one. The new private key is made on the host and isn't in the answer.
+      security: [{session: []}, {token: ['interfaces:write']}]
+      parameters:
+        - {$ref: '#/components/parameters/IfMatch'}
+        - {$ref: '#/components/parameters/DryRun'}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              minProperties: 1
+              properties:
+                listen_port: {$ref: '#/components/schemas/Port'}
+                endpoint: {$ref: '#/components/schemas/Endpoint'}
+                dns: {$ref: '#/components/schemas/DNS'}
+                ranges: {$ref: '#/components/schemas/Ranges'}
+                replace_key: {type: boolean, description: Make a new server key. All peers then need a new profile.}
+      responses:
+        '200':
+          description: Changed, or the result of the test run
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [interface, affected_peers, warnings]
+                properties:
+                  warnings: {type: array, items: {$ref: '#/components/schemas/Notice'}}
+                  interface: {$ref: '#/components/schemas/Interface'}
+                  affected_peers:
+                    type: array
+                    items:
+                      type: object
+                      required: [peer_id, name, reason]
+                      properties:
+                        peer_id: {$ref: '#/components/schemas/Id'}
+                        name: {$ref: '#/components/schemas/Name'}
+                        reason: {$ref: '#/components/schemas/ImportReason'}
+        '412': {$ref: '#/components/responses/Outdated'}
+        '422': {$ref: '#/components/responses/Invalid'}
+        default: {$ref: '#/components/responses/Problem'}
+    delete:
+      operationId: releaseInterface
+      tags: [Interfaces]
+      summary: Stop managing an interface
+      description: The tunnel and its file stay as they are. Only HídVédő forgets it.
+      security: [{session: []}]
+      responses:
+        '204': {description: No longer managed}
+        default: {$ref: '#/components/responses/Problem'}
+  /interfaces/{interface_id}/key-copy:
+    parameters:
+      - {$ref: '#/components/parameters/InterfaceId'}
+    get:
+      operationId: getKeyCopy
+      tags: [Interfaces]
+      summary: Show the copy of the private key
+      description: |
+        **Contains secrets.** To set up a lost host again without a new profile for every device. Whoever
+        has this key can pretend to be the server.
+      security: [{session: []}]
+      responses:
+        '200':
+          description: The key
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [private_key, public_key]
+                properties:
+                  private_key: {type: string}
+                  public_key: {$ref: '#/components/schemas/PublicKey'}
+        default: {$ref: '#/components/responses/Problem'}
+    post:
+      operationId: makeKeyCopy
+      tags: [Interfaces]
+      summary: Store a copy of the private key
+      description: |
+        In the place that is chosen for profiles. Needs its own permission of the agent. After a new key,
+        the copy is replaced too.
+      security: [{session: []}]
+      responses:
+        '200':
+          description: Stored. The key itself isn't in the answer
+          content: {application/json: {schema: {$ref: '#/components/schemas/KeyCopy'}}}
+        '409': {$ref: '#/components/responses/Conflict'}
+        default: {$ref: '#/components/responses/Problem'}
+    delete:
+      operationId: deleteKeyCopy
+      tags: [Interfaces]
+      summary: Delete the copy
+      security: [{session: []}]
+      responses:
+        '204': {description: Deleted. The interface keeps its key}
+        default: {$ref: '#/components/responses/Problem'}
+  /interfaces/{interface_id}/drift:
+    parameters:
+      - {$ref: '#/components/parameters/InterfaceId'}
+    get:
+      operationId: getDrift
+      tags: [Interfaces]
+      summary: Changes made outside HídVédő
+      security: [{session: []}, {token: ['interfaces:read']}]
+      responses:
+        '200':
+          description: All open differences, empty if there are none
+          content: {application/json: {schema: {type: array, items: {$ref: '#/components/schemas/Drift'}}}}
+        default: {$ref: '#/components/responses/Problem'}
+    post:
+      operationId: resolveDrift
+      tags: [Interfaces]
+      summary: Decide what happens with the differences
+      security: [{session: []}, {token: ['interfaces:write']}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [decisions]
+              properties:
+                decisions:
+                  type: array
+                  minItems: 1
+                  items:
+                    type: object
+                    additionalProperties: false
+                    required: [drift_id, action]
+                    properties:
+                      drift_id: {$ref: '#/components/schemas/Id'}
+                      action: {type: string, enum: [take_over, restore, ignore]}
+      responses:
+        '204': {description: Done}
+        '409': {$ref: '#/components/responses/Conflict'}
+        default: {$ref: '#/components/responses/Problem'}
+  /interfaces/{interface_id}/firewall-suggestion:
+    parameters:
+      - {$ref: '#/components/parameters/InterfaceId'}
+    get:
+      operationId: getFirewallSuggestion
+      tags: [Interfaces]
+      summary: Rules that the firewall of the host needs
+      description: 'Port, services and forwarding for this interface, as nftables rules for the chains `input` and `forward` of the host. Only text: HídVédő never opens anything. Its own table can only block.'
+      security: [{session: []}, {token: ['interfaces:read']}]
+      responses:
+        '200':
+          description: Rules for nftables
+          content: {text/plain: {schema: {type: string}}}
+        default: {$ref: '#/components/responses/Problem'}
+
+  /networks:
+    get:
+      operationId: listNetworks
+      tags: [Networks and services]
+      summary: List networks
+      security: [{session: []}, {token: ['services:read']}]
+      responses:
+        '200':
+          description: All networks
+          content: {application/json: {schema: {type: array, items: {$ref: '#/components/schemas/Network'}}}}
+        default: {$ref: '#/components/responses/Problem'}
+    post:
+      operationId: createNetwork
+      tags: [Networks and services]
+      summary: Add a network
+      security: [{session: []}, {token: ['services:write']}]
+      requestBody:
+        required: true
+        content: {application/json: {schema: {$ref: '#/components/schemas/NetworkInput'}}}
+      responses:
+        '201':
+          description: Created
+          content: {application/json: {schema: {$ref: '#/components/schemas/Network'}}}
+        '422': {$ref: '#/components/responses/Invalid'}
+        default: {$ref: '#/components/responses/Problem'}
+  /networks/{network_id}:
+    parameters:
+      - {name: network_id, in: path, required: true, schema: {$ref: '#/components/schemas/Id'}}
+    put:
+      operationId: updateNetwork
+      tags: [Networks and services]
+      summary: Change a network
+      security: [{session: []}, {token: ['services:write']}]
+      requestBody:
+        required: true
+        content: {application/json: {schema: {$ref: '#/components/schemas/NetworkInput'}}}
+      responses:
+        '200':
+          description: Changed
+          content: {application/json: {schema: {$ref: '#/components/schemas/Network'}}}
+        '422': {$ref: '#/components/responses/Invalid'}
+        default: {$ref: '#/components/responses/Problem'}
+    delete:
+      operationId: deleteNetwork
+      tags: [Networks and services]
+      summary: Remove a network
+      description: Answers `409` while it is still used.
+      security: [{session: []}, {token: ['services:write']}]
+      responses:
+        '204': {description: Removed}
+        '409': {$ref: '#/components/responses/Conflict'}
+        default: {$ref: '#/components/responses/Problem'}
+  /services:
+    get:
+      operationId: listServices
+      tags: [Networks and services]
+      summary: List services
+      security: [{session: []}, {token: ['services:read']}]
+      responses:
+        '200':
+          description: All services
+          content: {application/json: {schema: {type: array, items: {$ref: '#/components/schemas/Service'}}}}
+        default: {$ref: '#/components/responses/Problem'}
+    post:
+      operationId: createService
+      tags: [Networks and services]
+      summary: Add a service
+      security: [{session: []}, {token: ['services:write']}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/ServiceInput'}
+            example: {name: Wiki, address: 10.0.0.5, protocol: tcp, port: 443}
+      responses:
+        '201':
+          description: Created
+          content: {application/json: {schema: {$ref: '#/components/schemas/Service'}}}
+        '422': {$ref: '#/components/responses/Invalid'}
+        default: {$ref: '#/components/responses/Problem'}
+  /services/{service_id}:
+    parameters:
+      - {name: service_id, in: path, required: true, schema: {$ref: '#/components/schemas/Id'}}
+    put:
+      operationId: updateService
+      tags: [Networks and services]
+      summary: Change a service
+      security: [{session: []}, {token: ['services:write']}]
+      requestBody:
+        required: true
+        content: {application/json: {schema: {$ref: '#/components/schemas/ServiceInput'}}}
+      responses:
+        '200':
+          description: Changed
+          content: {application/json: {schema: {$ref: '#/components/schemas/Service'}}}
+        '422': {$ref: '#/components/responses/Invalid'}
+        default: {$ref: '#/components/responses/Problem'}
+    delete:
+      operationId: deleteService
+      tags: [Networks and services]
+      summary: Remove a service
+      description: Answers `409` while it is still used.
+      security: [{session: []}, {token: ['services:write']}]
+      responses:
+        '204': {description: Removed}
+        '409': {$ref: '#/components/responses/Conflict'}
+        default: {$ref: '#/components/responses/Problem'}
+
+  /users:
+    get:
+      operationId: listUsers
+      tags: [Users and groups]
+      summary: List users
+      security: [{session: []}, {token: ['users:read']}]
+      parameters:
+        - {$ref: '#/components/parameters/Limit'}
+        - {$ref: '#/components/parameters/Cursor'}
+      responses:
+        '200':
+          description: One page of users
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items, next_cursor]
+                properties:
+                  items: {type: array, items: {$ref: '#/components/schemas/User'}}
+                  next_cursor: {$ref: '#/components/schemas/NextCursor'}
+        default: {$ref: '#/components/responses/Problem'}
+    post:
+      operationId: createUser
+      tags: [Users and groups]
+      summary: Add a local user
+      description: "**Contains secrets.** The answer has a one-time code with which the person sets a password and a second factor. People from OIDC appear by themselves at their first login."
+      security: [{session: []}, {token: ['users:write']}]
+      requestBody:
+        required: true
+        content: {application/json: {schema: {$ref: '#/components/schemas/UserInput'}}}
+      responses:
+        '201':
+          description: Created
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [user, start_code]
+                properties:
+                  user: {$ref: '#/components/schemas/User'}
+                  start_code: {type: string}
+        '409': {$ref: '#/components/responses/Conflict'}
+        default: {$ref: '#/components/responses/Problem'}
+  /users/{user_id}:
+    parameters:
+      - {name: user_id, in: path, required: true, schema: {$ref: '#/components/schemas/Id'}}
+    get:
+      operationId: getUser
+      tags: [Users and groups]
+      summary: Show a user
+      security: [{session: []}, {token: ['users:read']}]
+      responses:
+        '200':
+          description: The user
+          content: {application/json: {schema: {$ref: '#/components/schemas/User'}}}
+        default: {$ref: '#/components/responses/Problem'}
+    patch:
+      operationId: updateUser
+      tags: [Users and groups]
+      summary: Change or lock a user
+      description: "`state: locked` also pauses all devices of the person."
+      security: [{session: []}, {token: ['users:write']}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              minProperties: 1
+              properties:
+                name: {$ref: '#/components/schemas/Name'}
+                role: {$ref: '#/components/schemas/Role'}
+                state: {type: string, enum: [active, locked]}
+                language: {$ref: '#/components/schemas/Language'}
+                area_id: {type: string, maxLength: 128, description: "Name of the person's area in the secret management tool. Profiles there are moved. Our own ID by default"}
+      responses:
+        '200':
+          description: Changed
+          content: {application/json: {schema: {$ref: '#/components/schemas/User'}}}
+        '409': {$ref: '#/components/responses/Conflict'}
+        default: {$ref: '#/components/responses/Problem'}
+    delete:
+      operationId: deleteUser
+      tags: [Users and groups]
+      summary: Remove a user
+      security: [{session: []}, {token: ['users:write']}]
+      parameters:
+        - {name: peers, in: query, required: true, description: What happens with the devices of the person, schema: {type: string, enum: [delete, transfer]}}
+        - {name: transfer_to, in: query, description: 'New owner, needed for `transfer`', schema: {$ref: '#/components/schemas/Id'}}
+      responses:
+        '204': {description: Removed}
+        '409': {$ref: '#/components/responses/Conflict'}
+        default: {$ref: '#/components/responses/Problem'}
+  /users/{user_id}/start-code:
+    parameters:
+      - {name: user_id, in: path, required: true, schema: {$ref: '#/components/schemas/Id'}}
+    post:
+      operationId: createStartCode
+      tags: [Users and groups]
+      summary: Let a local user set a new password
+      description: "**Contains secrets.** The code works once, for 7 days. Until it is used, the old password stays valid."
+      security: [{session: []}]
+      responses:
+        '201':
+          description: Created
+          content: {application/json: {schema: {type: object, required: [start_code], properties: {start_code: {type: string}}}}}
+        default: {$ref: '#/components/responses/Problem'}
+  /users/{user_id}/second-factors:
+    parameters:
+      - {name: user_id, in: path, required: true, schema: {$ref: '#/components/schemas/Id'}}
+    delete:
+      operationId: resetSecondFactors
+      tags: [Users and groups]
+      summary: Reset the second factor of an LDAP user
+      description: For a lost phone. The person is logged out and adds a new one at the next login. Local users get a start code instead. Needs a fresh login.
+      security: [{session: []}]
+      responses:
+        '204': {description: Done}
+        default: {$ref: '#/components/responses/Problem'}
+  /groups:
+    get:
+      operationId: listGroups
+      tags: [Users and groups]
+      summary: List groups
+      security: [{session: []}, {token: ['users:read']}]
+      responses:
+        '200':
+          description: All groups
+          content: {application/json: {schema: {type: array, items: {$ref: '#/components/schemas/Group'}}}}
+        default: {$ref: '#/components/responses/Problem'}
+    post:
+      operationId: createGroup
+      tags: [Users and groups]
+      summary: Add a group
+      security: [{session: []}, {token: ['users:write']}]
+      requestBody:
+        required: true
+        content: {application/json: {schema: {$ref: '#/components/schemas/GroupInput'}}}
+      responses:
+        '201':
+          description: Created
+          content: {application/json: {schema: {$ref: '#/components/schemas/Group'}}}
+        '409': {$ref: '#/components/responses/Conflict'}
+        default: {$ref: '#/components/responses/Problem'}
+  /groups/{group_id}:
+    parameters:
+      - {name: group_id, in: path, required: true, schema: {$ref: '#/components/schemas/Id'}}
+    put:
+      operationId: updateGroup
+      tags: [Users and groups]
+      summary: Change a group and its members
+      description: Replaces the members. With `external_name`, they come from the login service instead.
+      security: [{session: []}, {token: ['users:write']}]
+      requestBody:
+        required: true
+        content: {application/json: {schema: {$ref: '#/components/schemas/GroupInput'}}}
+      responses:
+        '200':
+          description: Changed
+          content: {application/json: {schema: {$ref: '#/components/schemas/Group'}}}
+        '409': {$ref: '#/components/responses/Conflict'}
+        default: {$ref: '#/components/responses/Problem'}
+    delete:
+      operationId: deleteGroup
+      tags: [Users and groups]
+      summary: Remove a group
+      security: [{session: []}, {token: ['users:write']}]
+      responses:
+        '204': {description: Removed}
+        '409': {$ref: '#/components/responses/Conflict'}
+        default: {$ref: '#/components/responses/Problem'}
+
+  /tokens:
+    get:
+      operationId: listTokens
+      tags: [API tokens]
+      summary: List API tokens
+      security: [{session: []}]
+      responses:
+        '200':
+          description: All tokens, without their values
+          content: {application/json: {schema: {type: array, items: {$ref: '#/components/schemas/Token'}}}}
+        default: {$ref: '#/components/responses/Problem'}
+    post:
+      operationId: createToken
+      tags: [API tokens]
+      summary: Create an API token
+      description: "**Contains secrets.** The value is only shown once. Tokens can only be made by a logged-in admin, not with another token."
+      security: [{session: []}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/TokenInput'}
+            example: {name: Ansible, scopes: ['peers:read', 'peers:write'], expires_at: '2027-12-31T00:00:00Z'}
+      responses:
+        '201':
+          description: Created
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [token, value]
+                properties:
+                  token: {$ref: '#/components/schemas/Token'}
+                  value: {type: string, examples: [hv_...]}
+        default: {$ref: '#/components/responses/Problem'}
+  /tokens/{token_id}:
+    parameters:
+      - {name: token_id, in: path, required: true, schema: {$ref: '#/components/schemas/Id'}}
+    delete:
+      operationId: deleteToken
+      tags: [API tokens]
+      summary: Withdraw an API token
+      security: [{session: []}]
+      responses:
+        '204': {description: No longer works}
+        default: {$ref: '#/components/responses/Problem'}
+
+  /auth/methods:
+    get:
+      operationId: listLoginMethods
+      tags: [Login]
+      summary: Which logins are possible
+      security: []
+      responses:
+        '200':
+          description: For the login page
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [local, oidc, webauthn]
+                properties:
+                  local: {type: boolean}
+                  webauthn: {type: boolean, description: 'Passkeys and hardware keys are possible at this address'}
+                  oidc: {type: array, items: {type: object, required: [id, name], properties: {id: {type: string}, name: {type: string}}}}
+        default: {$ref: '#/components/responses/Problem'}
+  /auth/login:
+    post:
+      operationId: login
+      tags: [Login]
+      summary: Log in with a local password
+      description: If a second factor is needed, `second_factor` lists the possible ones. The session only works after that.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [name, password]
+              properties:
+                name: {type: string, maxLength: 200}
+                password: {type: string, format: password, maxLength: 1024}
+      responses:
+        '200': {$ref: '#/components/responses/LoginStep'}
+        '429': {$ref: '#/components/responses/TooMany'}
+        default: {$ref: '#/components/responses/Problem'}
+  /auth/second-factor:
+    post:
+      operationId: loginSecondFactor
+      tags: [Login]
+      summary: Finish the login with a second factor
+      security: [{session: []}]
+      requestBody:
+        required: true
+        content: {application/json: {schema: {$ref: '#/components/schemas/SecondFactorProof'}}}
+      responses:
+        '200': {$ref: '#/components/responses/LoginStep'}
+        '429': {$ref: '#/components/responses/TooMany'}
+        default: {$ref: '#/components/responses/Problem'}
+  /auth/start:
+    post:
+      operationId: useStartCode
+      tags: [Login]
+      summary: Set a password with a start code
+      description: For the first login, or after a lost password or phone. Ends all sessions of this person and removes their old second factors.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [name, code, password]
+              properties:
+                name: {type: string, maxLength: 200}
+                code: {type: string}
+                password: {type: string, format: password, minLength: 12, maxLength: 1024}
+      responses:
+        '200': {$ref: '#/components/responses/LoginStep'}
+        '429': {$ref: '#/components/responses/TooMany'}
+        default: {$ref: '#/components/responses/Problem'}
+  /auth/oidc/{provider}/start:
+    parameters:
+      - {name: provider, in: path, required: true, schema: {type: string}}
+    get:
+      operationId: startOidcLogin
+      tags: [Login]
+      summary: Log in with OIDC
+      security: []
+      parameters:
+        - {name: again, in: query, schema: {type: boolean}, description: The login service must ask for the login again. Needed for actions that need a fresh login.}
+      responses:
+        '302': {description: To the login service}
+        default: {$ref: '#/components/responses/Problem'}
+  /auth/oidc/{provider}/callback:
+    parameters:
+      - {name: provider, in: path, required: true, schema: {type: string}}
+    get:
+      operationId: finishOidcLogin
+      tags: [Login]
+      summary: Return from the login service
+      security: []
+      parameters:
+        - {name: code, in: query, schema: {type: string}}
+        - {name: state, in: query, required: true, schema: {type: string}}
+        - {name: error, in: query, schema: {type: string}}
+      responses:
+        '302': {description: 'To the start page, after an error with `?login_error=` and a code'}
+        default: {$ref: '#/components/responses/Problem'}
+  /auth/logout:
+    post:
+      operationId: logout
+      tags: [Login]
+      summary: Log out
+      security: [{session: []}]
+      responses:
+        '204': {description: Session ended}
+        default: {$ref: '#/components/responses/Problem'}
+  /me:
+    get:
+      operationId: getMe
+      tags: [Login]
+      summary: Who am I and what may I do
+      responses:
+        '200':
+          description: User or token of this request
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [scopes]
+                properties:
+                  user: {anyOf: [{$ref: '#/components/schemas/User'}, {type: 'null'}]}
+                  token_name: {type: [string, 'null']}
+                  scopes: {type: array, items: {$ref: '#/components/schemas/Scope'}}
+        default: {$ref: '#/components/responses/Problem'}
+    patch:
+      operationId: updateMe
+      tags: [Login]
+      summary: Change my language and theme
+      security: [{session: []}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              minProperties: 1
+              properties:
+                language: {$ref: '#/components/schemas/Language'}
+                theme: {$ref: '#/components/schemas/Theme'}
+      responses:
+        '200':
+          description: Changed
+          content: {application/json: {schema: {$ref: '#/components/schemas/User'}}}
+        default: {$ref: '#/components/responses/Problem'}
+  /me/second-factors:
+    get:
+      operationId: listSecondFactors
+      tags: [Login]
+      summary: My second factors
+      security: [{session: []}]
+      responses:
+        '200':
+          description: All registered ones
+          content: {application/json: {schema: {type: array, items: {$ref: '#/components/schemas/SecondFactor'}}}}
+        default: {$ref: '#/components/responses/Problem'}
+    post:
+      operationId: addSecondFactor
+      tags: [Login]
+      summary: Add a second factor, step 1
+      description: "**Contains secrets.** The answer has the data for the app or the browser. The factor only counts after step 2."
+      security: [{session: []}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [type, name]
+              properties:
+                type: {$ref: '#/components/schemas/SecondFactorType'}
+                name: {$ref: '#/components/schemas/Name'}
+      responses:
+        '201':
+          description: Waiting for confirmation
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [id]
+                properties:
+                  id: {$ref: '#/components/schemas/Id'}
+                  totp_uri: {type: string, description: For one-time codes}
+                  webauthn_options: {type: object, description: For passkeys and hardware keys}
+        default: {$ref: '#/components/responses/Problem'}
+  /me/second-factors/{factor_id}:
+    parameters:
+      - {name: factor_id, in: path, required: true, schema: {$ref: '#/components/schemas/Id'}}
+    post:
+      operationId: confirmSecondFactor
+      tags: [Login]
+      summary: Add a second factor, step 2
+      security: [{session: []}]
+      requestBody:
+        required: true
+        content: {application/json: {schema: {$ref: '#/components/schemas/SecondFactorProof'}}}
+      responses:
+        '204': {description: Active}
+        '422': {$ref: '#/components/responses/Invalid'}
+        default: {$ref: '#/components/responses/Problem'}
+    delete:
+      operationId: deleteSecondFactor
+      tags: [Login]
+      summary: Remove a second factor
+      description: The last one of an admin can't be removed.
+      security: [{session: []}]
+      responses:
+        '204': {description: Removed}
+        '409': {$ref: '#/components/responses/Conflict'}
+        default: {$ref: '#/components/responses/Problem'}
+
+  /setup:
+    get:
+      operationId: getSetup
+      tags: [Setup]
+      summary: How far the setup is
+      security: []
+      responses:
+        '200':
+          description: Finished and open steps
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [finished]
+                properties:
+                  finished: {type: boolean}
+                  open_steps: {type: array, description: Only with a session, items: {type: string, enum: [certificate, secret_store, agent, interface]}}
+        default: {$ref: '#/components/responses/Problem'}
+  /setup/admin:
+    post:
+      operationId: createFirstAdmin
+      tags: [Setup]
+      summary: Create the first admin
+      description: Needs the setup code from the terminal of the server. Starts a session; the second factor follows.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [setup_code, name, password]
+              properties:
+                setup_code: {type: string}
+                name: {$ref: '#/components/schemas/Name'}
+                password: {type: string, format: password, minLength: 12, maxLength: 1024}
+      responses:
+        '200': {$ref: '#/components/responses/LoginStep'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '429': {$ref: '#/components/responses/TooMany'}
+        default: {$ref: '#/components/responses/Problem'}
+  /brand:
+    get:
+      operationId: getBrand
+      tags: [System]
+      summary: Name, logo and colour of the page
+      description: Public, because the login page shows them too. Empty fields mean the look as delivered.
+      security: []
+      responses:
+        '200':
+          description: The look
+          content: {application/json: {schema: {$ref: '#/components/schemas/Brand'}}}
+        default: {$ref: '#/components/responses/Problem'}
+    put:
+      operationId: setBrand
+      tags: [System]
+      summary: Change name, logo and colour
+      security: [{session: []}]
+      requestBody:
+        required: true
+        content: {application/json: {schema: {$ref: '#/components/schemas/Brand'}}}
+      responses:
+        '200':
+          description: Saved
+          content: {application/json: {schema: {$ref: '#/components/schemas/Brand'}}}
+        '422': {$ref: '#/components/responses/Invalid'}
+        default: {$ref: '#/components/responses/Problem'}
+  /settings/ldap:
+    get:
+      operationId: getLDAP
+      tags: [System]
+      summary: The LDAP server
+      security: [{session: []}]
+      responses:
+        '200':
+          description: The current settings, without the password
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [active, set_on_host]
+                properties:
+                  active: {type: boolean}
+                  set_on_host: {type: boolean, description: 'true: it is set in the settings file of the host and can only be changed there'}
+                  address: {type: string, examples: ['ldaps://ldap.example.com'], description: 'With `ldap://`, `start_tls` is needed, except on the same computer.'}
+                  start_tls: {type: boolean}
+                  bind_dn: {type: string, description: Account that may search}
+                  base_dn: {type: string, description: People are below this place}
+                  login_attribute: {type: string, description: What people type as their name. Usually uid, with Active Directory sAMAccountName.}
+                  group_base_dn: {type: string, description: Only needed if people do not have the attribute memberOf}
+                  admin_group: {type: string, description: Its people are admins. A name or a whole DN. Empty means that roles are set here.}
+                  user_group: {type: string, description: Only its people and the admins may log in. Empty means everyone who is found.}
+                  ca_file: {type: string, description: Own certificate authority. A path on the server.}
+        default: {$ref: '#/components/responses/Problem'}
+    put:
+      operationId: setLDAP
+      tags: [System]
+      summary: Use an LDAP server
+      description: Tries the settings first. With `dry_run=true`, only this check is done. Needs a fresh login. Local accounts keep working and win if a name is in both.
+      security: [{session: []}]
+      parameters:
+        - {$ref: '#/components/parameters/DryRun'}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [address, bind_dn, base_dn]
+              properties:
+                password: {type: string, writeOnly: true, description: Can be left out if server and account stay the same}
+                address: {type: string, examples: ['ldaps://ldap.example.com'], description: 'With `ldap://`, `start_tls` is needed, except on the same computer.'}
+                start_tls: {type: boolean}
+                bind_dn: {type: string, description: Account that may search}
+                base_dn: {type: string, description: People are below this place}
+                login_attribute: {type: string, description: What people type as their name. Usually uid, with Active Directory sAMAccountName.}
+                group_base_dn: {type: string, description: Only needed if people do not have the attribute memberOf}
+                admin_group: {type: string, description: Its people are admins. A name or a whole DN. Empty means that roles are set here.}
+                user_group: {type: string, description: Only its people and the admins may log in. Empty means everyone who is found.}
+                ca_file: {type: string, description: Own certificate authority. A path on the server.}
+      responses:
+        '200':
+          description: Works
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [warnings]
+                properties:
+                  warnings: {type: array, items: {$ref: '#/components/schemas/Notice'}}
+        '409': {$ref: '#/components/responses/Problem'}
+        '422': {$ref: '#/components/responses/Invalid'}
+        default: {$ref: '#/components/responses/Problem'}
+    delete:
+      operationId: deleteLDAP
+      tags: [System]
+      summary: Switch LDAP off
+      description: Its people stay in the list, but can't log in until it is switched on again. Needs a fresh login.
+      security: [{session: []}]
+      responses:
+        '204': {description: Switched off}
+        default: {$ref: '#/components/responses/Problem'}
+  /settings/login-service:
+    get:
+      operationId: getLoginService
+      tags: [System]
+      summary: The login service (OIDC)
+      security: [{session: []}]
+      responses:
+        '200':
+          description: The current settings, without the secret
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [active, set_on_host, callback_url]
+                properties:
+                  active: {type: boolean}
+                  set_on_host: {type: boolean, description: 'true: it is set in the settings file of the host and can only be changed there'}
+                  callback_url: {type: string, description: Enter this address in the login service. Empty if the server does not know its own address.}
+                  name: {type: string}
+                  issuer: {type: string}
+                  client_id: {type: string}
+                  groups_claim: {type: string}
+                  admin_group: {type: string}
+                  user_group: {type: string}
+        default: {$ref: '#/components/responses/Problem'}
+    put:
+      operationId: setLoginService
+      tags: [System]
+      summary: Use a login service
+      description: Asks the service for its addresses first. With `dry_run=true`, only this check is done. Needs a fresh login. Local logins keep working.
+      security: [{session: []}]
+      parameters:
+        - {$ref: '#/components/parameters/DryRun'}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [issuer, client_id]
+              properties:
+                name: {type: string, maxLength: 100, description: Text on the button}
+                issuer: {type: string, format: uri, examples: ['https://auth.example.com']}
+                client_id: {type: string, maxLength: 100}
+                client_secret: {type: string, writeOnly: true, description: Can be left out if address and client ID stay the same}
+                groups_claim: {type: string, maxLength: 100, default: groups}
+                admin_group: {type: string, description: Its people are admins. Empty means that roles are set here.}
+                user_group: {type: string, description: Only its people and the admins may log in. Empty means everyone.}
+      responses:
+        '200':
+          description: Works
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [warnings]
+                properties:
+                  warnings: {type: array, items: {$ref: '#/components/schemas/Notice'}}
+        '409': {$ref: '#/components/responses/Problem'}
+        '422': {$ref: '#/components/responses/Invalid'}
+        default: {$ref: '#/components/responses/Problem'}
+    delete:
+      operationId: deleteLoginService
+      tags: [System]
+      summary: Switch the login service off
+      description: Its people stay in the list, but can't log in until it is switched on again. Needs a fresh login.
+      security: [{session: []}]
+      responses:
+        '204': {description: Switched off}
+        default: {$ref: '#/components/responses/Problem'}
+  /settings/secret-store:
+    get:
+      operationId: getSecretStore
+      tags: [System]
+      summary: Where profiles are stored
+      security: [{session: []}]
+      responses:
+        '200':
+          description: The current choice, without the password
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [mode, chosen, master_key]
+                properties:
+                  mode: {type: string, enum: [secret_manager, database, none]}
+                  chosen: {type: boolean, description: 'false: nobody has decided'}
+                  address: {type: string}
+                  path: {type: string}
+                  role_id: {type: string}
+                  ca_file: {type: string}
+                  master_key: {type: string, enum: [file, secret_manager], description: 'Where the master key is. It protects everything encrypted in the database, also second factors.'}
+                  transit:
+                    type: object
+                    description: Only if the master key is in the secret management tool
+                    properties:
+                      address: {type: string}
+                      key_name: {type: string}
+                      role_id: {type: string}
+                      ca_file: {type: string}
+        default: {$ref: '#/components/responses/Problem'}
+    put:
+      operationId: setSecretStore
+      tags: [System]
+      summary: Choose where profiles are stored
+      description: Writes a test entry, reads it and deletes it. With `dry_run=true`, only this check is done.
+      security: [{session: []}]
+      parameters:
+        - {$ref: '#/components/parameters/DryRun'}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              oneOf:
+                - {$ref: '#/components/schemas/StoreManager'}
+                - {$ref: '#/components/schemas/StoreDatabase'}
+                - {$ref: '#/components/schemas/StoreNone'}
+              discriminator:
+                propertyName: mode
+                mapping:
+                  secret_manager: '#/components/schemas/StoreManager'
+                  database: '#/components/schemas/StoreDatabase'
+                  none: '#/components/schemas/StoreNone'
+      responses:
+        '200':
+          description: Works
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [warnings]
+                properties:
+                  warnings: {type: array, items: {$ref: '#/components/schemas/Notice'}}
+              example:
+                warnings: [{code: store_too_many_rights, detail: This login can reach more than its own path.}]
+        '422': {$ref: '#/components/responses/Invalid'}
+        default: {$ref: '#/components/responses/Problem'}
+  /changes:
+    get:
+      operationId: listChanges
+      tags: [System]
+      summary: Change log
+      security: [{session: []}, {token: ['changes:read']}]
+      parameters:
+        - {$ref: '#/components/parameters/Limit'}
+        - {$ref: '#/components/parameters/Cursor'}
+        - {name: since, in: query, schema: {type: string, format: date-time}}
+        - {name: record_id, in: query, schema: {$ref: '#/components/schemas/Id'}}
+      responses:
+        '200':
+          description: Newest first, never with secrets
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items, next_cursor]
+                properties:
+                  items: {type: array, items: {$ref: '#/components/schemas/Change'}}
+                  next_cursor: {$ref: '#/components/schemas/NextCursor'}
+        default: {$ref: '#/components/responses/Problem'}
+  /status:
+    get:
+      operationId: getStatus
+      tags: [System]
+      summary: State of all parts
+      security: [{session: []}, {token: ['interfaces:read']}]
+      responses:
+        '200':
+          description: One line per part
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [version, parts]
+                properties:
+                  version: {type: string}
+                  parts:
+                    type: array
+                    items:
+                      type: object
+                      required: [name, state]
+                      properties:
+                        name: {type: string, enum: [database, secret_store, agent, portal, certificate, login_service]}
+                        server: {type: string, description: 'Name of the WireGuard server, for `agent`. Only if there are several'}
+                        state: {type: string, enum: [ok, warning, error, off]}
+                        notice: {$ref: '#/components/schemas/Notice'}
+                        details:
+                          type: array
+                          description: More about the database and the certificate, in the order to show it. Never a secret. Missing for API tokens.
+                          items:
+                            type: object
+                            required: [name, value]
+                            properties:
+                              name: {type: string, enum: [engine, file, host, port, database, user, encrypted_by, address, proxy_address, names, valid_until, fingerprint]}
+                              value: {type: string, description: '`encrypted_by` is one of `proxy`, `generated` and `files`.'}
+        default: {$ref: '#/components/responses/Problem'}
+  /health:
+    get:
+      operationId: getHealth
+      tags: [System]
+      summary: Is the server running
+      description: For monitoring. Says nothing about versions or parts.
+      security: []
+      responses:
+        '200': {description: Running}
+        '503': {description: Not ready}
+
+components:
+  securitySchemes:
+    session:
+      type: apiKey
+      in: cookie
+      name: hidvedo_session
+      description: Set at login, for the web page. Requests that change something also need the header `X-Hidvedo-Request` with the value `1`, against forged requests from other pages.
+    token:
+      type: http
+      scheme: bearer
+      description: |
+        API token, made by an admin in the page under Users. The needed scope is listed with each request.
+        A token acts for the organisation and not for a person. Whatever its scopes are, it can't change settings
+        or accounts of admins, make other tokens, change port, range or key of an interface, or copy its key.
+
+  headers:
+    ETag: {description: Version of the record for `If-Match`, schema: {type: string}}
+
+  parameters:
+    PeerId: {name: peer_id, in: path, required: true, schema: {$ref: '#/components/schemas/Id'}}
+    InterfaceId: {name: interface_id, in: path, required: true, schema: {$ref: '#/components/schemas/Id'}}
+    HostId: {name: host_id, in: path, required: true, schema: {$ref: '#/components/schemas/Id'}}
+    Limit: {name: limit, in: query, schema: {type: integer, minimum: 1, maximum: 200, default: 50}}
+    Cursor: {name: cursor, in: query, description: '`next_cursor` of the page before', schema: {type: string}}
+    DryRun: {name: dry_run, in: query, description: Only check and show the result, schema: {type: boolean, default: false}}
+    IfMatch: {name: If-Match, in: header, description: '`ETag` of the version you changed', schema: {type: string}}
+    IdempotencyKey: {name: Idempotency-Key, in: header, description: Your own random value to repeat a request safely, schema: {type: string, maxLength: 100}}
+
+  responses:
+    JoinCode:
+      description: The server is waiting for its agent
+      content:
+        application/json:
+          schema:
+            type: object
+            required: [host, address, join_code, expires_at]
+            properties:
+              host: {$ref: '#/components/schemas/Host'}
+              address: {type: string, description: 'For the command `hidvedo-agent join ADDRESS`', examples: ['vpn.example.com:8734']}
+              join_code: {type: string, description: Works once. The command asks for it}
+              expires_at: {type: string, format: date-time}
+    Peer:
+      description: The peer
+      headers:
+        ETag: {$ref: '#/components/headers/ETag'}
+      content: {application/json: {schema: {$ref: '#/components/schemas/Peer'}}}
+    LoginStep:
+      description: Logged in, or a second factor is still needed
+      content:
+        application/json:
+          schema:
+            type: object
+            required: [complete]
+            properties:
+              complete: {type: boolean}
+              second_factor: {type: array, items: {$ref: '#/components/schemas/SecondFactorType'}}
+              must_enrol: {type: boolean, description: 'The person has no second factor yet but needs one. Only `/me/second-factors` works until then.'}
+              webauthn_options: {type: object}
+    Problem:
+      description: |
+        Error. Usual ones: `401 not_logged_in`, `403 not_allowed`, `404 not_found` (also for records
+        of others, so that nobody can find out what exists), `503 agent_offline`, `503 secret_store_unavailable`.
+      content:
+        application/problem+json:
+          schema: {$ref: '#/components/schemas/Problem'}
+          example: {type: about:blank, title: Service Unavailable, status: 503, code: secret_store_unavailable, detail: OpenBao is sealed. Existing tunnels keep running.}
+    Conflict:
+      description: Doesn't fit the current state
+      content:
+        application/problem+json:
+          schema: {$ref: '#/components/schemas/Problem'}
+          example: {type: about:blank, title: Conflict, status: 409, code: public_key_in_use, detail: This key already belongs to another device., params: {peer_name: web-01}}
+    Outdated:
+      description: Someone else changed it in the meantime
+      content:
+        application/problem+json:
+          schema: {$ref: '#/components/schemas/Problem'}
+          example: {type: about:blank, title: Precondition Failed, status: 412, code: changed_meanwhile, detail: Load the record again and repeat your change.}
+    Invalid:
+      description: Values are missing or wrong
+      content:
+        application/problem+json:
+          schema: {$ref: '#/components/schemas/Problem'}
+          example:
+            type: about:blank
+            title: Unprocessable Content
+            status: 422
+            code: invalid_input
+            detail: One value has to be corrected.
+            fields:
+              - {field: key.public_key, code: not_a_key, detail: A WireGuard key has 44 characters and ends with =.}
+    TooMany:
+      description: Too many attempts
+      headers:
+        Retry-After: {schema: {type: integer}}
+      content:
+        application/problem+json:
+          schema: {$ref: '#/components/schemas/Problem'}
+          example: {type: about:blank, title: Too Many Requests, status: 429, code: too_many_attempts, detail: Try again in 30 seconds., params: {seconds: 30}}
+
+  schemas:
+    Id: {type: string, format: uuid}
+    ExternalId: {type: string, minLength: 1, maxLength: 200, pattern: '^[A-Za-z0-9._:@-]+$', description: 'Your own ID, unique in this installation', examples: [web-01.example.com]}
+    Name: {type: string, minLength: 1, maxLength: 100}
+    NextCursor: {type: [string, 'null'], description: '`null` on the last page'}
+    Language: {type: string, enum: [en, de, hu]}
+    Theme: {type: string, enum: [auto, light, dark]}
+    Port: {type: integer, minimum: 1, maximum: 65535}
+    Protocol: {type: string, enum: [tcp, udp]}
+    Range: {type: string, description: 'IPv4 or IPv6 range. `0.0.0.0/0` and `::/0` are refused.', examples: [10.0.0.0/24]}
+    Ranges: {type: array, minItems: 1, items: {$ref: '#/components/schemas/Range'}}
+    PublicKey: {type: string, pattern: '^[A-Za-z0-9+/]{42}[AEIMQUYcgkosw048]=$'}
+    Endpoint: {type: string, description: 'Address and port. A DNS name is better than an IP address.', examples: ['vpn.example.com:51820']}
+    DNS:
+      type: array
+      maxItems: 4
+      description: |
+        DNS servers for the profiles of phones, computers and guests, empty for none. Apps then ask them
+        for all names. Servers don't get them. The way to a private address is added to `allowed_ips`, and
+        the firewall lets guests ask there (port 53).
+      items: {type: string, description: IP address, examples: [10.0.0.1]}
+    InterfaceName: {type: string, pattern: '^[A-Za-z0-9_=+.-]{1,15}$', examples: [wg0]}
+    Role: {type: string, enum: [admin, member]}
+    PeerKind: {type: string, enum: [phone, computer, server, guest, network], description: '`network`: a device that connects another network (site-to-site)'}
+    PeerState: {type: string, enum: [waiting, active, paused, expired]}
+    ImportReason: {type: string, enum: [server_key, address, networks, port, endpoint, dns, device_key]}
+    SecondFactorType: {type: string, enum: [totp, webauthn], description: '`totp`: one-time codes; `webauthn`: passkeys and hardware keys'}
+    Scope:
+      type: string
+      enum: ['peers:read', 'peers:write', 'profiles:read', 'share:write', 'diagnoses:write', 'interfaces:read', 'interfaces:write', 'services:read', 'services:write', 'users:read', 'users:write', 'changes:read']
+
+    Owner:
+      type: object
+      additionalProperties: false
+      required: [type, id]
+      properties:
+        type: {type: string, enum: [user, group]}
+        id: {$ref: '#/components/schemas/Id'}
+    Access:
+      type: object
+      additionalProperties: false
+      required: [mode]
+      description: Sets the routes of the profile. Only your firewall can really block access.
+      properties:
+        mode: {type: string, enum: [everything, selected], description: '`everything` means all your networks, never all internet traffic'}
+        network_ids: {type: array, items: {$ref: '#/components/schemas/Id'}}
+        service_ids: {type: array, items: {$ref: '#/components/schemas/Id'}}
+    KeyInput:
+      type: object
+      additionalProperties: false
+      required: [origin]
+      properties:
+        origin:
+          type: string
+          enum: [server, browser, device]
+          description: Who makes the key. `server` needs a store for keys, otherwise `key_storage_disabled`.
+        public_key: {$ref: '#/components/schemas/PublicKey', description: Needed for `browser` and `device`}
+        private_key: {type: string, writeOnly: true, description: Optional for `device`. Stored as a backup; whoever can read it can pose as the device.}
+      allOf:
+        - if: {properties: {origin: {const: server}}}
+          then: {properties: {public_key: false, private_key: false}}
+          else: {required: [public_key]}
+    ReplaceKey:
+      type: object
+      additionalProperties: false
+      required: [origin]
+      properties:
+        origin: {type: string, enum: [server, browser, device]}
+        public_key: {$ref: '#/components/schemas/PublicKey'}
+        private_key: {type: string, writeOnly: true}
+        access: {$ref: '#/components/schemas/Access', description: 'Needed for imported peers, because we don''t know what they may reach'}
+    PeerInput:
+      type: object
+      additionalProperties: false
+      required: [interface_id, kind, name, owner, access, key]
+      properties:
+        external_id: {$ref: '#/components/schemas/ExternalId'}
+        interface_id: {$ref: '#/components/schemas/Id'}
+        kind: {$ref: '#/components/schemas/PeerKind'}
+        name: {$ref: '#/components/schemas/Name'}
+        owner: {$ref: '#/components/schemas/Owner'}
+        access: {$ref: '#/components/schemas/Access'}
+        key: {$ref: '#/components/schemas/KeyInput'}
+        addresses: {type: array, description: Left out = next free ones, items: {type: string}}
+        routed_networks: {$ref: '#/components/schemas/Ranges', description: 'Only for `network`: the private networks behind this device. The agent on the host must allow them.'}
+        enforce: {type: boolean, default: false, description: 'The firewall of the host holds the device to its `access`, whatever its user writes into the profile. Needs the permission `guests` of the agent. Always the case for `guest` and `network`, so it is ignored there.'}
+        one_way: {type: boolean, default: false, description: 'Only for `network`: devices there may answer but not start connections. Needs the permission `guests` of the agent.'}
+        use_preshared_key: {type: boolean, default: true}
+        persistent_keepalive: {type: integer, minimum: 0, maximum: 65535, default: 25, description: 0 = off}
+        expires_at: {type: [string, 'null'], format: date-time}
+    PeerPatch:
+      type: object
+      additionalProperties: false
+      minProperties: 1
+      properties:
+        external_id: {$ref: '#/components/schemas/ExternalId'}
+        name: {$ref: '#/components/schemas/Name'}
+        owner: {$ref: '#/components/schemas/Owner'}
+        access: {$ref: '#/components/schemas/Access'}
+        one_way: {type: boolean, description: Only for `network`}
+        enforce: {type: boolean}
+        persistent_keepalive: {type: integer, minimum: 0, maximum: 65535}
+        expires_at: {type: [string, 'null'], format: date-time}
+    Peer:
+      type: object
+      required: [id, interface_id, kind, name, public_key, key_origin, addresses, state, profile, created_at]
+      properties:
+        id: {$ref: '#/components/schemas/Id'}
+        external_id: {type: [string, 'null']}
+        interface_id: {$ref: '#/components/schemas/Id'}
+        kind: {$ref: '#/components/schemas/PeerKind'}
+        name: {$ref: '#/components/schemas/Name'}
+        owner: {$ref: '#/components/schemas/Owner'}
+        access: {$ref: '#/components/schemas/Access'}
+        public_key: {$ref: '#/components/schemas/PublicKey'}
+        key_origin: {type: string, enum: [server, browser, device, imported]}
+        addresses: {type: array, items: {type: string}, examples: [[10.0.0.7/32]]}
+        persistent_keepalive: {type: integer}
+        state: {$ref: '#/components/schemas/PeerState'}
+        routed_networks: {type: array, description: 'Only for `network`: what is behind it', items: {type: string}}
+        one_way: {type: boolean, description: 'Only for `network`: may not start connections'}
+        enforce: {type: boolean, description: The firewall shall hold this device to its `access`}
+        held_back: {type: boolean, description: 'Only for guests, networks and with `enforce`: the firewall of the host really lets it reach only what is in `access`'}
+        paused_by: {type: string, enum: [admin, member], description: A member can't resume what an admin paused}
+        expires_at: {type: [string, 'null'], format: date-time}
+        last_handshake: {type: [string, 'null'], format: date-time}
+        created_at: {type: string, format: date-time}
+        profile:
+          type: object
+          required: [version, stored, needs_import]
+          properties:
+            version: {type: integer}
+            stored: {type: boolean, description: Can it be shown again}
+            secret_path: {type: [string, 'null'], description: Place in the secret management tool}
+            needs_import: {type: boolean}
+            reasons: {type: array, items: {$ref: '#/components/schemas/ImportReason'}}
+            delivered_at: {type: [string, 'null'], format: date-time}
+            confirmed_at: {type: [string, 'null'], format: date-time}
+    PeerResult:
+      type: object
+      required: [changed, peer]
+      properties:
+        changed: {type: boolean}
+        peer: {$ref: '#/components/schemas/Peer'}
+        profile_once: {type: string, description: '**Contains secrets.** Only if the profile isn''t stored: it is never shown again. The line `PrivateKey` is missing, because only you have that key.'}
+        by_hand:
+          type: object
+          description: '**Contains secrets.** Only if the agent may not change WireGuard: what an admin of the host has to do'
+          properties:
+            file: {type: string}
+            section: {type: string, description: Lines for the end of the file}
+            command: {type: string, description: For the running interface. The preshared key is asked for at the input.}
+        warnings: {type: array, items: {$ref: '#/components/schemas/Notice'}}
+    Profile:
+      type: object
+      required: [version, address, dns, endpoint, server_public_key, allowed_ips, profile]
+      properties:
+        version: {type: integer}
+        private_key: {type: [string, 'null'], description: '`null` if it isn''t stored'}
+        preshared_key: {type: [string, 'null']}
+        address: {type: array, items: {type: string}}
+        dns: {$ref: '#/components/schemas/DNS'}
+        endpoint: {$ref: '#/components/schemas/Endpoint'}
+        server_public_key: {$ref: '#/components/schemas/PublicKey'}
+        allowed_ips: {type: array, items: {$ref: '#/components/schemas/Range'}}
+        profile: {type: string, description: Complete text for `wg-quick`}
+    ShareLink:
+      type: object
+      required: [id, state, created_at, expires_at, attempts_left]
+      properties:
+        id: {$ref: '#/components/schemas/Id'}
+        created_at: {type: string, format: date-time}
+        state: {type: string, enum: [open, used, expired, withdrawn, blocked], description: '`blocked`: a wrong code was entered five times'}
+        expires_at: {type: string, format: date-time}
+        used_at: {type: [string, 'null'], format: date-time}
+        attempts_left: {type: integer}
+    Connection:
+      type: object
+      required: [connected, checked_at]
+      properties:
+        connected: {type: boolean, description: 'Estimate: last handshake less than 3 minutes ago. WireGuard has no message for "disconnected".'}
+        last_handshake: {type: [string, 'null'], format: date-time}
+        remote_address: {type: [string, 'null'], description: Shown live but not stored}
+        received_bytes: {type: integer}
+        sent_bytes: {type: integer}
+        checked_at: {type: string, format: date-time}
+    Diagnosis:
+      type: object
+      required: [id, state, commands, findings]
+      properties:
+        id: {$ref: '#/components/schemas/Id'}
+        state: {type: string, enum: [running, finished, stopped]}
+        ends_at: {type: string, format: date-time}
+        already_on: {type: boolean, description: 'true: somebody else switched on debug logging before, so it stays on'}
+        commands: {type: array, description: What the agent does or what an admin can run instead, items: {type: string}}
+        findings:
+          type: array
+          items:
+            type: object
+            required: [code, log_lines]
+            properties:
+              from: {type: string, description: Address where the packets come from}
+              code: {type: string, enum: [nothing_arrives, wrong_server_key, handshake_refused, answer_gets_lost, wrong_device_address, connected, unknown]}
+              log_lines: {type: array, items: {type: string}}
+    HostInput:
+      type: object
+      additionalProperties: false
+      required: [name]
+      properties:
+        name: {$ref: '#/components/schemas/Name'}
+    Host:
+      type: object
+      required: [id, name, remote, joined, online, permissions]
+      properties:
+        id: {$ref: '#/components/schemas/Id'}
+        name: {$ref: '#/components/schemas/Name'}
+        remote: {type: boolean, description: The agent is on another computer and calls HídVédő}
+        joined: {type: boolean, description: An agent used a code. Always true for this computer}
+        join_code_until: {type: [string, 'null'], format: date-time, description: A code is open until then}
+        online: {type: boolean}
+        interface_names: {type: array, description: Interfaces that the agent may look after, items: {type: string}}
+        creatable_interfaces: {type: array, description: Interfaces that may be created and don't exist yet, items: {type: string}}
+        last_seen: {type: [string, 'null'], format: date-time}
+        permissions:
+          type: object
+          description: Set on the host itself, can't be changed through the API
+          required: [change, logs, debug, ports]
+          properties:
+            change: {type: boolean}
+            logs: {type: boolean}
+            debug: {type: boolean}
+            ports: {type: boolean}
+            guests: {type: boolean, description: May restrict guests with firewall rules}
+            interface: {type: boolean, description: 'May change port, ranges and key of an interface'}
+            key_copy: {type: boolean, description: May hand over the private key of an interface for a copy}
+            create: {type: boolean, description: May create certain interfaces}
+        limits:
+          type: object
+          description: Also set on the host itself. Devices outside can only be read
+          required: [ranges, protected]
+          properties:
+            ranges: {type: array, description: Only devices with all addresses inside may be changed. Empty means all, items: {type: string}}
+            protected: {type: array, description: Public keys that are never touched, items: {type: string}}
+            networks: {type: array, description: Private networks that may be behind a device. Empty means none, items: {type: string}}
+    Brand:
+      type: object
+      additionalProperties: false
+      required: [name, color, logo]
+      properties:
+        name: {type: string, maxLength: 100, description: 'Empty: HídVédő'}
+        color: {type: string, pattern: '^(#[0-9a-f]{6})?$', description: The page makes shades from it that can be read in light and dark}
+        logo: {type: string, description: 'As `data:image/…;base64,…`, SVG, PNG, JPEG or WebP, up to 100 KB'}
+    InterfaceInput:
+      type: object
+      additionalProperties: false
+      required: [host_id, name, listen_port, endpoint, ranges]
+      properties:
+        host_id: {$ref: '#/components/schemas/Id'}
+        name: {$ref: '#/components/schemas/InterfaceName'}
+        listen_port: {$ref: '#/components/schemas/Port'}
+        endpoint: {$ref: '#/components/schemas/Endpoint'}
+        ranges: {$ref: '#/components/schemas/Ranges'}
+        dns: {$ref: '#/components/schemas/DNS'}
+    Interface:
+      type: object
+      required: [id, host_id, name, public_key, listen_port, endpoint, dns, ranges, in_sync]
+      properties:
+        id: {$ref: '#/components/schemas/Id'}
+        host_id: {$ref: '#/components/schemas/Id'}
+        name: {$ref: '#/components/schemas/InterfaceName'}
+        public_key: {$ref: '#/components/schemas/PublicKey'}
+        listen_port: {$ref: '#/components/schemas/Port'}
+        endpoint: {$ref: '#/components/schemas/Endpoint'}
+        dns: {$ref: '#/components/schemas/DNS'}
+        ranges: {$ref: '#/components/schemas/Ranges'}
+        commands: {type: array, readOnly: true, description: 'PostUp and similar lines, can only be changed on the host', items: {type: string}}
+        in_sync: {type: boolean, description: 'false: something was changed outside HídVédő'}
+        key_copy:
+          description: Copy of the private key, `null` if there is none
+          oneOf: [{$ref: '#/components/schemas/KeyCopy'}, {type: 'null'}]
+    KeyCopy:
+      type: object
+      required: [copied_at, current, secret_path]
+      properties:
+        copied_at: {type: string, format: date-time}
+        current: {type: boolean, description: 'false: the interface has another key now'}
+        secret_path: {type: [string, 'null'], description: Place in the secret management tool}
+    Drift:
+      type: object
+      required: [id, type, found_at, detail]
+      properties:
+        id: {$ref: '#/components/schemas/Id'}
+        type: {type: string, enum: [peer_added, peer_removed, peer_changed, interface_changed, file_and_running_state_differ]}
+        found_at: {type: string, format: date-time}
+        public_key: {type: string}
+        name: {type: string}
+        actions: {type: array, description: What can be decided. Empty - only to be solved on the host, items: {type: string, enum: [take_over, restore, ignore]}}
+        detail: {type: string}
+    NetworkInput:
+      type: object
+      additionalProperties: false
+      required: [name, range]
+      properties:
+        host_id: {$ref: '#/components/schemas/Id', description: "The server that leads there. Needed if there are several, can't be changed later"}
+        name: {$ref: '#/components/schemas/Name'}
+        range: {$ref: '#/components/schemas/Range'}
+    Network:
+      type: object
+      required: [id, host_id, name, range]
+      properties:
+        id: {$ref: '#/components/schemas/Id'}
+        host_id: {$ref: '#/components/schemas/Id'}
+        name: {$ref: '#/components/schemas/Name'}
+        range: {$ref: '#/components/schemas/Range'}
+    ServiceInput:
+      type: object
+      additionalProperties: false
+      required: [name, address, protocol, port]
+      properties:
+        host_id: {$ref: '#/components/schemas/Id', description: "The server that leads there. Needed if there are several, can't be changed later"}
+        name: {$ref: '#/components/schemas/Name'}
+        address: {type: string, description: IP address}
+        protocol: {$ref: '#/components/schemas/Protocol'}
+        port: {$ref: '#/components/schemas/Port'}
+    Service:
+      type: object
+      required: [id, host_id, name, address, protocol, port, source]
+      properties:
+        id: {$ref: '#/components/schemas/Id'}
+        host_id: {$ref: '#/components/schemas/Id'}
+        name: {$ref: '#/components/schemas/Name'}
+        address: {type: string}
+        protocol: {$ref: '#/components/schemas/Protocol'}
+        port: {$ref: '#/components/schemas/Port'}
+        source: {type: string, enum: [manual, suggested]}
+    UserInput:
+      type: object
+      additionalProperties: false
+      required: [name, role]
+      properties:
+        name: {$ref: '#/components/schemas/Name'}
+        mail: {type: string, format: email}
+        role: {$ref: '#/components/schemas/Role'}
+        language: {$ref: '#/components/schemas/Language'}
+    User:
+      type: object
+      required: [id, name, role, state, sources]
+      properties:
+        id: {$ref: '#/components/schemas/Id'}
+        name: {$ref: '#/components/schemas/Name'}
+        mail: {type: [string, 'null']}
+        role: {$ref: '#/components/schemas/Role'}
+        state: {type: string, enum: [active, locked]}
+        language: {$ref: '#/components/schemas/Language'}
+        theme: {$ref: '#/components/schemas/Theme'}
+        sources: {type: array, items: {type: string, enum: [local, oidc, ldap]}}
+        area_id: {type: string}
+    GroupInput:
+      type: object
+      additionalProperties: false
+      required: [name, member_ids]
+      properties:
+        name: {$ref: '#/components/schemas/Name'}
+        member_ids: {type: array, description: 'Ignored with `external_name`', items: {$ref: '#/components/schemas/Id'}}
+        external_name: {type: string, maxLength: 200, description: Group of the login service. Its people become members when they log in and leave at the first login without it}
+    Group:
+      type: object
+      required: [id, name, member_ids, external]
+      properties:
+        id: {$ref: '#/components/schemas/Id'}
+        name: {$ref: '#/components/schemas/Name'}
+        member_ids: {type: array, items: {$ref: '#/components/schemas/Id'}}
+        external: {type: boolean, description: Members come from the login service}
+        external_name: {type: string}
+    TokenInput:
+      type: object
+      additionalProperties: false
+      required: [name, scopes, expires_at]
+      properties:
+        name: {$ref: '#/components/schemas/Name'}
+        scopes: {type: array, minItems: 1, uniqueItems: true, items: {$ref: '#/components/schemas/Scope'}}
+        expires_at: {type: string, format: date-time, description: At most one year ahead}
+    Token:
+      type: object
+      required: [id, name, scopes, created_by, created_at, expires_at]
+      properties:
+        id: {$ref: '#/components/schemas/Id'}
+        name: {$ref: '#/components/schemas/Name'}
+        scopes: {type: array, items: {$ref: '#/components/schemas/Scope'}}
+        created_by: {type: string}
+        created_at: {type: string, format: date-time}
+        expires_at: {type: string, format: date-time}
+        last_used_at: {type: [string, 'null'], format: date-time}
+    SecondFactor:
+      type: object
+      required: [id, type, name]
+      properties:
+        id: {$ref: '#/components/schemas/Id'}
+        type: {$ref: '#/components/schemas/SecondFactorType'}
+        name: {$ref: '#/components/schemas/Name'}
+    SecondFactorProof:
+      type: object
+      additionalProperties: false
+      minProperties: 1
+      maxProperties: 1
+      properties:
+        totp_code: {type: string, pattern: '^[0-9]{6}$'}
+        webauthn_response: {type: object}
+    StoreManager:
+      type: object
+      additionalProperties: false
+      required: [mode, address, path, role_id, secret_id]
+      description: OpenBao or Vault, recommended
+      properties:
+        mode: {type: string, const: secret_manager}
+        address: {type: string, format: uri}
+        path: {type: string, description: The dedicated path, examples: [secret/hidvedo]}
+        role_id: {type: string}
+        secret_id: {type: string, writeOnly: true}
+        ca_file: {type: string, description: 'Path of your own certificate authority on the server. Only read, never copied.'}
+    StoreDatabase:
+      type: object
+      additionalProperties: false
+      required: [mode, master_key]
+      description: Encrypted in the database
+      properties:
+        mode: {type: string, const: database}
+        master_key: {type: string, enum: [file, secret_manager]}
+        backup_confirmed: {type: boolean, description: 'Must be true with `file`: without this file, all stored keys are lost'}
+        transit:
+          type: object
+          description: Needed if the master key is in the secret management tool
+          additionalProperties: false
+          required: [address, key_name, role_id, secret_id]
+          properties:
+            address: {type: string, format: uri}
+            key_name: {type: string, description: 'Name of the key in the Transit engine, with the path of the engine if that is not `transit`', examples: [hidvedo, my-transit/hidvedo]}
+            role_id: {type: string}
+            secret_id: {type: string, writeOnly: true}
+            ca_file: {type: string, description: 'Path of your own certificate authority on the server'}
+    StoreNone:
+      type: object
+      additionalProperties: false
+      required: [mode]
+      description: Don't store private keys. Each profile is shown once.
+      properties:
+        mode: {type: string, const: none}
+    Change:
+      type: object
+      required: [id, at, actor, action]
+      properties:
+        id: {$ref: '#/components/schemas/Id'}
+        at: {type: string, format: date-time}
+        actor: {type: object, required: [type, name], properties: {type: {type: string, enum: [user, token, system]}, name: {type: string}, address: {type: [string, 'null']}}}
+        action: {type: string, examples: [peer.created, profile.opened, debug_logging.on]}
+        record_id: {type: [string, 'null']}
+        before: {type: [object, 'null']}
+        after: {type: [object, 'null']}
+    Notice:
+      type: object
+      required: [code, detail]
+      properties:
+        code: {type: string}
+        detail: {type: string}
+        params: {type: object}
+    Problem:
+      type: object
+      required: [type, title, status, code]
+      description: RFC 9457
+      properties:
+        type: {type: string, format: uri-reference}
+        title: {type: string}
+        status: {type: integer}
+        code: {type: string, description: Never changes; the page translates it}
+        detail: {type: string, description: English help for people}
+        params: {type: object, description: Values for the text}
+        fields:
+          type: array
+          items:
+            type: object
+            required: [field, code]
+            properties:
+              field: {type: string}
+              code: {type: string}
+              detail: {type: string}

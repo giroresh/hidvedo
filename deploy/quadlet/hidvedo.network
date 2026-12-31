@@ -1,0 +1,15 @@
+# -> /etc/containers/systemd/hidvedo.network
+#
+# Own network for the server. In the shared one, every other container on this
+# computer could open the page directly, past your proxy and its rules.
+[Unit]
+Description=HídVédő network
+
+[Network]
+NetworkName=hidvedo
+# For your firewall rules
+InterfaceName=hidvedo0
+# Fixed, so that you know the address for HIDVEDO_TRUSTED_PROXIES: 10.89.73.1
+Subnet=10.89.73.0/24
+Gateway=10.89.73.1
+Options=isolate=strict

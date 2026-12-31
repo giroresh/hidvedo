@@ -1,0 +1,81 @@
+# SPDX-License-Identifier: MPL-2.0
+---
+# What each value means is described in meta/argument_specs.yml; "ansible-doc -t role hidvedo" shows it.
+hidvedo_state: present
+hidvedo_mode: container
+
+# ---- programs
+hidvedo_image: localhost/hidvedo:0.0.1
+hidvedo_image_archive: ""
+hidvedo_server_binary: ""
+hidvedo_agent_binary: ""
+
+# ---- agent: may only read, until you allow more
+hidvedo_agent_interfaces: []
+hidvedo_agent_create: []
+hidvedo_agent_change: false
+hidvedo_agent_guests: false
+hidvedo_agent_interface: false
+hidvedo_agent_key_copy: false
+hidvedo_agent_search: false
+hidvedo_agent_range: []
+hidvedo_agent_protected: []
+hidvedo_agent_networks: []
+
+# ---- agent of a server that is looked after by HídVédő on another computer
+hidvedo_join_address: ""
+hidvedo_join_code: ""
+
+# ---- server
+hidvedo_listen: "127.0.0.1:8733"
+hidvedo_public_url: ""
+hidvedo_tls: generated
+hidvedo_tls_cert: ""
+hidvedo_tls_key: ""
+hidvedo_names: []
+hidvedo_trusted_proxies: []
+
+# ---- agents of other WireGuard servers may call here
+hidvedo_agents_listen: ""
+hidvedo_agents_address: ""
+
+# ---- database: empty is SQLite in /var/lib/hidvedo
+hidvedo_database_url: ""
+hidvedo_database_password: ""
+
+# ---- login service
+hidvedo_oidc_issuer: ""
+hidvedo_oidc_name: Single sign-on
+hidvedo_oidc_client_id: ""
+hidvedo_oidc_client_secret: ""
+hidvedo_oidc_groups_claim: groups
+hidvedo_oidc_admin_group: ""
+hidvedo_oidc_user_group: ""
+
+# ---- LDAP
+hidvedo_ldap_start_tls: false
+hidvedo_ldap_address: ""
+hidvedo_ldap_bind_dn: ""
+hidvedo_ldap_password: ""
+hidvedo_ldap_base_dn: ""
+hidvedo_ldap_login_attribute: uid
+hidvedo_ldap_group_base_dn: ""
+hidvedo_ldap_admin_group: ""
+hidvedo_ldap_user_group: ""
+hidvedo_ldap_ca_file: ""
+
+# ---- guest portal for one-time links
+hidvedo_portal: false
+hidvedo_portal_url: ""
+hidvedo_portal_listen: "8443"
+hidvedo_portal_trusted_proxies: []
+hidvedo_portal_image: localhost/hidvedo-portal:0.0.1
+hidvedo_portal_image_archive: ""
+hidvedo_portal_binary: ""
+
+# ---- container only
+hidvedo_container_subnet: 10.89.73.0/24
+hidvedo_container_options: []
+
+# ---- hidvedo_state: absent
+hidvedo_remove_data: false

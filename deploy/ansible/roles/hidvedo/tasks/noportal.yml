@@ -1,0 +1,30 @@
+# SPDX-License-Identifier: MPL-2.0
+---
+- name: Portal, is it installed?
+  ansible.builtin.stat:
+    path: /etc/systemd/system/hidvedo-portal.socket
+  register: hidvedo_portal_unit
+
+- name: Portal, close it
+  ansible.builtin.systemd_service:
+    name: "{{ item }}"
+    state: stopped
+    enabled: "{{ false if item is search('socket') else omit }}"
+  loop: [hidvedo-portal.socket, hidvedo-portal.service]
+  when: hidvedo_portal_unit.stat.exists and not ansible_check_mode
+
+# The certificate stays, it is yours.
+- name: Portal, remove it
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: absent
+  loop:
+    - /etc/systemd/system/hidvedo-portal.socket.d
+    - /etc/systemd/system/hidvedo-portal.socket
+    - /etc/systemd/system/hidvedo-portal.service.d
+    - /etc/systemd/system/hidvedo-portal.service
+    - /etc/containers/systemd/hidvedo-portal.container.d
+    - /etc/containers/systemd/hidvedo-portal.container
+    - /etc/hidvedo/portal-image.tar
+    - /usr/local/bin/hidvedo-portal
+  notify: Reload systemd

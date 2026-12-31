@@ -1,0 +1,63 @@
+# SPDX-License-Identifier: MPL-2.0
+---
+# Tunnels aren't touched: they never depended on this tool.
+- name: Which services are there?
+  ansible.builtin.service_facts:
+
+- name: Stop
+  ansible.builtin.systemd_service:
+    name: "{{ item }}"
+    state: stopped
+  loop: [hidvedo.service, hidvedo-agent.socket, hidvedo-agent.service]
+  when: item in ansible_facts.services or item is search('socket')
+  register: hidvedo_stop
+  failed_when: hidvedo_stop is failed and 'not find' not in (hidvedo_stop.msg | default(''))
+
+- name: Remove the firewall rules for guests
+  ansible.builtin.include_tasks: noguests.yml
+
+- name: Remove the connection to another computer
+  ansible.builtin.include_tasks: nolink.yml
+
+- name: Remove the guest portal
+  ansible.builtin.include_tasks: noportal.yml
+
+- name: Remove the network of the container
+  ansible.builtin.shell: |
+    command -v podman >/dev/null && podman network exists hidvedo || exit 0
+    systemctl stop hidvedo-network.service
+    podman network rm hidvedo
+  register: hidvedo_network
+  changed_when: hidvedo_network.stdout | length > 0
+  when: not ansible_check_mode
+
+- name: Remove the programs and their settings
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: absent
+  loop:
+    - /etc/systemd/system/sockets.target.wants/hidvedo-agent.socket
+    - /etc/systemd/system/multi-user.target.wants/hidvedo.service
+    - /etc/systemd/system/hidvedo-agent.service.d
+    - /etc/systemd/system/hidvedo-agent.service
+    - /etc/systemd/system/hidvedo-agent.socket
+    - /etc/systemd/system/hidvedo-agent-start@.path
+    - /etc/systemd/system/hidvedo-agent-start@.service
+    - /etc/systemd/system/hidvedo.service.d
+    - /etc/systemd/system/hidvedo.service
+    - /etc/containers/systemd/hidvedo.container.d
+    - /etc/containers/systemd/hidvedo.container
+    - /etc/containers/systemd/hidvedo.network
+    - /etc/tmpfiles.d/hidvedo.conf
+    - /etc/hidvedo
+    - /usr/local/bin/hidvedo
+    - /usr/local/bin/hidvedo-agent
+  notify: Reload systemd
+
+# The agent's folder has old versions of the WireGuard files. It always stays.
+- name: Remove database and master key
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: absent
+  loop: [/var/lib/hidvedo, /var/lib/hidvedo-keys]
+  when: hidvedo_remove_data

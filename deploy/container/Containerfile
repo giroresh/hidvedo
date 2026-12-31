@@ -1,0 +1,52 @@
+# Images for the server and for the guest portal.
+#
+#   podman build -f deploy/container/Containerfile --target server -t localhost/hidvedo:0.0.1 .
+#   podman build -f deploy/container/Containerfile --target portal -t localhost/hidvedo-portal:0.0.1 .
+#
+# Alpine is only used for building. The final images are empty ("scratch")
+# except for our program: no shell, no package manager, nothing to update
+# apart from the program itself.
+#
+# There is no image for the agent on purpose, see docs/admin/installation.md.
+
+# ---- web page
+FROM docker.io/library/node:26.15.1-alpine3.25 AS web
+WORKDIR /src/web
+COPY web/package.json web/package-lock.json ./
+RUN npm ci --ignore-scripts
+COPY web/ ./
+RUN npm run build
+
+# ---- programs
+FROM docker.io/library/golang:1.27.5-alpine3.25 AS build
+RUN apk add --no-cache ca-certificates
+WORKDIR /src
+COPY go.mod go.sum ./
+RUN go mod download
+COPY . .
+COPY --from=web /src/web/dist ./web/dist
+COPY --from=web /src/internal/portal/page ./internal/portal/page
+# The page shows them, and they are also next to the programs.
+RUN mkdir /out && sh deploy/licences.sh > /tmp/go.txt && cat /tmp/go.txt >> web/dist/licences.txt && cp web/dist/licences.txt /out/LICENCES.txt && cp LICENSE /out/LICENSE
+# CGO off: the program must not need any library, "scratch" has none.
+# This also means: SQLite through a library written in Go.
+# timetzdata: time zones inside the program, "scratch" has no files for them.
+RUN CGO_ENABLED=0 go build -trimpath -tags timetzdata -ldflags="-s -w" -o /out/ ./cmd/hidvedo ./cmd/hidvedo-agent ./cmd/hidvedo-portal ./cmd/hidvedo-tui
+
+# ---- all programs, for installing them without a container (deploy/build.sh)
+FROM scratch AS programs
+COPY --from=build /out/ /
+
+# ---- guest portal
+FROM scratch AS portal
+COPY --from=build /out/hidvedo-portal /out/LICENSE /out/LICENCES.txt /
+USER 734:734
+ENTRYPOINT ["/hidvedo-portal"]
+
+# ---- server
+FROM scratch AS server
+COPY --from=build /etc/ssl/certs/ca-certificates.crt /etc/ssl/certs/ca-certificates.crt
+COPY --from=build /out/hidvedo /out/LICENSE /out/LICENCES.txt /
+USER 733:733
+ENTRYPOINT ["/hidvedo"]
+CMD ["serve"]

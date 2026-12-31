@@ -1,0 +1,10 @@
+# SPDX-License-Identifier: MPL-2.0
+---
+# Files in systemd/agent-permissions. The one for guests has more parts, see tasks/noguests.yml.
+hidvedo_permissions:
+  change: "{{ hidvedo_agent_change }}"
+  create: "{{ hidvedo_agent_create | length > 0 }}"
+  interface: "{{ hidvedo_agent_interface }}"
+  key-copy: "{{ hidvedo_agent_key_copy }}"
+  logs: "{{ hidvedo_agent_search }}"
+  debug: "{{ hidvedo_agent_search }}"

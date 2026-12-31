@@ -1,0 +1,11 @@
+# -> /etc/systemd/system/hidvedo-portal.socket
+# The port of the guest portal. Used by the container and by the plain service.
+[Unit]
+Description=HídVédő guest portal, port
+
+[Socket]
+ListenStream=8443
+NoDelay=true
+
+[Install]
+WantedBy=sockets.target

@@ -1,0 +1,7 @@
+# {{ ansible_managed }}
+[Service]
+Environment="HIDVEDO_LISTEN={{ hidvedo_listen }}"
+{% if hidvedo_agents_listen %}
+Environment="HIDVEDO_AGENTS_LISTEN={{ hidvedo_agents_listen }}"
+{% endif %}
+{% include 'env.j2' %}

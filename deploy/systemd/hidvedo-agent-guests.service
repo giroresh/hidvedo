@@ -1,0 +1,48 @@
+# -> /etc/systemd/system/hidvedo-agent-guests.service
+#
+# Only with agent-permissions/guests.conf: sets the saved firewall rules of guests
+# before WireGuard starts. If it fails, tunnels start anyway, and the agent tries
+# again as soon as the server asks.
+[Unit]
+Description=HídVédő firewall rules for guests
+# Your own firewall may empty all rules when it starts, so after it. wg-quick
+# waits for network-online.target.
+After=nftables.service firewalld.service ufw.service local-fs.target
+Before=network-online.target
+ConditionPathExists=/var/lib/hidvedo-agent/guests.json
+
+[Service]
+Type=oneshot
+RemainAfterExit=true
+ExecStart=/usr/local/bin/hidvedo-agent guests
+Environment=HIDVEDO_AGENT_ALLOW_GUESTS=yes
+Environment=HIDVEDO_AGENT_STATE_DIR=/var/lib/hidvedo-agent
+EnvironmentFile=/etc/hidvedo/agent.env
+CapabilityBoundingSet=CAP_NET_ADMIN
+NoNewPrivileges=true
+StateDirectory=hidvedo-agent
+StateDirectoryMode=0700
+UMask=0077
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectProc=invisible
+ProtectClock=true
+ProtectHostname=true
+ProtectControlGroups=true
+ProtectKernelLogs=true
+ProtectKernelModules=true
+ProtectKernelTunables=true
+LockPersonality=true
+MemoryDenyWriteExecute=true
+RestrictNamespaces=true
+RestrictRealtime=true
+RestrictSUIDSGID=true
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+RestrictAddressFamilies=AF_UNIX AF_NETLINK AF_INET AF_INET6
+IPAddressDeny=any
+
+[Install]
+WantedBy=multi-user.target

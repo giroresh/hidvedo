@@ -1,0 +1,10 @@
+# {{ ansible_managed }}
+{% if hidvedo_mode == 'container' %}
+[Container]
+Image={{ hidvedo_portal_image }}
+{% else %}
+[Service]
+{% endif %}
+{% if hidvedo_portal_trusted_proxies %}
+Environment="HIDVEDO_PORTAL_TRUSTED_PROXIES={{ hidvedo_portal_trusted_proxies | join(' ') }}"
+{% endif %}

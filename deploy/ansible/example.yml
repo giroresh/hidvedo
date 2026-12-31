@@ -1,0 +1,15 @@
+# ansible-playbook -i my-server, -K deploy/ansible/example.yml
+# Build first: deploy/build.sh
+---
+- name: Install HídVédő
+  hosts: all
+  become: true
+  roles:
+    - role: hidvedo
+      vars:
+        hidvedo_image_archive: "{{ playbook_dir }}/../../build/hidvedo.tar"
+        hidvedo_agent_binary: "{{ playbook_dir }}/../../build/hidvedo-agent"
+        hidvedo_agent_interfaces: [wg0]
+        # The page may then add devices, but only in this range:
+        hidvedo_agent_change: true
+        hidvedo_agent_range: [10.0.0.128/25]

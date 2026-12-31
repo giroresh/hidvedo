@@ -1,0 +1,12 @@
+# -> /etc/systemd/system/hidvedo-agent-start@.path
+#
+# Waits until the agent has written the file of a new interface and asks for its
+# start. That way the agent itself needs no right to start anything.
+[Unit]
+Description=HídVédő: wait for the new WireGuard interface %i
+
+[Path]
+PathExists=/var/lib/hidvedo-agent/start/%i
+
+[Install]
+WantedBy=multi-user.target

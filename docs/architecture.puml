@@ -1,0 +1,40 @@
+@startuml architecture
+' SPDX-License-Identifier: MPL-2.0
+' The same content as architecture.svg, as text. Please change both together.
+title How the parts work together
+skinparam componentStyle rectangle
+skinparam shadowing false
+left to right direction
+
+actor "Guest" as guest
+actor "User\n(administrator or member)" as person
+node "Device\nnormal WireGuard app" as app #E3ECF7
+
+rectangle "Your WireGuard server" {
+  component "**Guest portal** (optional)\nonly serves one-time links; no root rights" as portal #DFF0EC
+  component "**Server**\nweb page and API; no root rights" as server #DFF0EC
+  component "**Agent**\nextra rights, but only for a few fixed actions" as agent #FBE9D0
+  component "**Firewall**\nholds devices to their access, can only block" as rules #FBE9D0
+  component "**WireGuard in the kernel**\nstarts from its own wg0.conf with the\nkey of the server, also without HídVédő" as wg #E3ECF7
+}
+
+component "**Further WireGuard servers** (optional)\neach with its own agent and tunnels,\nno open port needed for HídVédő" as more #FBE9D0
+
+rectangle "Where things are stored" {
+  database "**Database**\npeople, devices, networks,\nsettings, activity log;\nalso the profiles, encrypted,\nif you choose that" as db
+  database "**Secret Management Tool**\nprofiles with their keys, master key;\nwithout one, the master key is\nin a file on the server" as secrets
+  component "**Login**\naccounts in HídVédő, LDAP or\nyour login service (OIDC)" as login
+}
+
+guest --> portal : HTTPS
+person --> server : HTTPS, inside your network,\nweb page or program for the terminal
+portal --> server : local socket
+server --> agent : local socket
+agent --> rules
+agent --> wg : adds, pauses,\nremoves devices
+more --> server : agents connect
+server --> db
+server --> secrets
+server --> login
+app <--> wg : **encrypted tunnel**\nnever passes through HídVédő
+@enduml

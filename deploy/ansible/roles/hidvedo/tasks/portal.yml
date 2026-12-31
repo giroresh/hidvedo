@@ -1,0 +1,114 @@
+# SPDX-License-Identifier: MPL-2.0
+---
+- name: Portal, look for the certificate
+  ansible.builtin.stat:
+    path: "/etc/hidvedo/portal-tls/{{ item }}"
+    get_checksum: false
+  loop: [tls.crt, tls.key]
+  register: hidvedo_portal_tls
+
+- name: Portal, stop without a certificate
+  ansible.builtin.assert:
+    that: item.stat.exists
+    fail_msg: "/etc/hidvedo/portal-tls/{{ item.item }} is missing. The portal has no way without encryption, see docs/admin/installation.md."
+    quiet: true
+  loop: "{{ hidvedo_portal_tls.results }}"
+  loop_control:
+    label: "{{ item.item }}"
+  when: not ansible_check_mode
+
+- name: Portal as a container
+  when: hidvedo_mode == 'container'
+  block:
+    - name: Portal, copy the image
+      ansible.builtin.copy:
+        src: "{{ hidvedo_portal_image_archive }}"
+        dest: /etc/hidvedo/portal-image.tar
+        mode: "0600"
+      register: hidvedo_portal_archive
+      when: hidvedo_portal_image_archive | length > 0
+
+    - name: Portal, is the image there?
+      ansible.builtin.command:
+        argv: [podman, image, exists, "{{ hidvedo_portal_image }}"]
+      register: hidvedo_portal_there
+      changed_when: false
+      failed_when: hidvedo_portal_there.rc > 1
+      check_mode: false
+
+    - name: Portal, load the image
+      ansible.builtin.command:
+        argv: [podman, load, --quiet, --input, /etc/hidvedo/portal-image.tar]
+      when: hidvedo_portal_image_archive | length > 0 and (hidvedo_portal_archive is changed or hidvedo_portal_there.rc != 0)
+      changed_when: true
+      notify: Restart the portal
+
+    - name: Portal, container
+      ansible.builtin.copy:
+        src: quadlet/hidvedo-portal.container
+        dest: /etc/containers/systemd/hidvedo-portal.container
+        mode: "0644"
+      notify: Restart the portal
+
+    - name: Portal, folder for own settings
+      ansible.builtin.file:
+        path: /etc/containers/systemd/hidvedo-portal.container.d
+        state: directory
+        mode: "0755"
+
+    - name: Portal, own settings
+      ansible.builtin.template:
+        src: portal.conf.j2
+        dest: /etc/containers/systemd/hidvedo-portal.container.d/ansible.conf
+        mode: "0644"
+      notify: Restart the portal
+
+- name: Portal as a service
+  when: hidvedo_mode == 'service'
+  block:
+    - name: Portal, program
+      ansible.builtin.copy:
+        src: "{{ hidvedo_portal_binary }}"
+        dest: /usr/local/bin/hidvedo-portal
+        mode: "0755"
+      notify: Restart the portal
+
+    - name: Portal, service
+      ansible.builtin.copy:
+        src: systemd/hidvedo-portal.service
+        dest: /etc/systemd/system/hidvedo-portal.service
+        mode: "0644"
+      notify: Restart the portal
+
+    - name: Portal, folder for own settings of the service
+      ansible.builtin.file:
+        path: /etc/systemd/system/hidvedo-portal.service.d
+        state: directory
+        mode: "0755"
+
+    - name: Portal, own settings of the service
+      ansible.builtin.template:
+        src: portal.conf.j2
+        dest: /etc/systemd/system/hidvedo-portal.service.d/ansible.conf
+        mode: "0644"
+      notify: Restart the portal
+
+- name: Portal, port
+  ansible.builtin.copy:
+    src: systemd/hidvedo-portal.socket
+    dest: /etc/systemd/system/hidvedo-portal.socket
+    mode: "0644"
+  notify: Restart the port of the portal
+
+- name: Portal, folder for the own port
+  ansible.builtin.file:
+    path: /etc/systemd/system/hidvedo-portal.socket.d
+    state: directory
+    mode: "0755"
+
+- name: Portal, own port
+  ansible.builtin.template:
+    src: portal.socket.j2
+    dest: /etc/systemd/system/hidvedo-portal.socket.d/ansible.conf
+    mode: "0644"
+  notify: Restart the port of the portal

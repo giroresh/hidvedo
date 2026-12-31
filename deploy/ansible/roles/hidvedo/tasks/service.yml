@@ -1,0 +1,35 @@
+# SPDX-License-Identifier: MPL-2.0
+---
+- name: Server, program
+  ansible.builtin.copy:
+    src: "{{ hidvedo_server_binary }}"
+    dest: /usr/local/bin/hidvedo
+    mode: "0755"
+  notify: Restart the server
+
+- name: Server, service
+  ansible.builtin.copy:
+    src: systemd/hidvedo.service
+    dest: /etc/systemd/system/hidvedo.service
+    mode: "0644"
+  notify: Restart the server
+
+- name: Server, folder for own settings
+  ansible.builtin.file:
+    path: /etc/systemd/system/hidvedo.service.d
+    state: directory
+    mode: "0755"
+
+- name: Server, own settings
+  ansible.builtin.template:
+    src: service.conf.j2
+    dest: /etc/systemd/system/hidvedo.service.d/ansible.conf
+    mode: "0644"
+  notify: Restart the server
+
+- name: No container next to the service
+  ansible.builtin.file:
+    path: "/etc/containers/systemd/{{ item }}"
+    state: absent
+  loop: [hidvedo.container.d, hidvedo.container, hidvedo.network]
+  notify: Restart the server

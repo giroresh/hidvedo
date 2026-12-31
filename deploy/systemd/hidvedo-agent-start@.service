@@ -1,0 +1,13 @@
+# -> /etc/systemd/system/hidvedo-agent-start@.service
+#
+# Started by the .path unit with the same name. It can do only this one thing, for
+# this one interface.
+[Unit]
+Description=HídVédő: start the new WireGuard interface %i
+ConditionPathExists=/etc/wireguard/%i.conf
+
+[Service]
+Type=oneshot
+# First, so that a failure isn't repeated without end.
+ExecStartPre=rm -f /var/lib/hidvedo-agent/start/%i
+ExecStart=systemctl enable --now wg-quick@%i.service

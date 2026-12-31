@@ -1,0 +1,25 @@
+# {{ ansible_managed }}
+[Container]
+Image={{ hidvedo_image }}
+PublishPort=
+PublishPort={{ hidvedo_listen }}:8733
+{% if hidvedo_agents_listen %}
+PublishPort={{ hidvedo_agents_listen }}:8734
+Environment=HIDVEDO_AGENTS_LISTEN=0.0.0.0:8734
+{% endif %}
+{% if hidvedo_oidc_issuer %}
+Volume=/etc/hidvedo/oidc-secret:/etc/hidvedo/oidc-secret:ro
+{% endif %}
+{% if hidvedo_ldap_address %}
+Volume=/etc/hidvedo/ldap-password:/etc/hidvedo/ldap-password:ro
+{% if hidvedo_ldap_ca_file %}
+Volume={{ hidvedo_ldap_ca_file }}:{{ hidvedo_ldap_ca_file }}:ro
+{% endif %}
+{% endif %}
+{% if hidvedo_database_url and hidvedo_database_password %}
+Volume=/etc/hidvedo/database-password:/etc/hidvedo/database-password:ro
+{% endif %}
+{% include 'env.j2' %}
+{% for line in hidvedo_container_options %}
+{{ line }}
+{% endfor %}

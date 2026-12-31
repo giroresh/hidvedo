@@ -1,0 +1,25 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 104 56" role="img" aria-label="HídVédő">
+<!-- Own drawing after the Chain Bridge in Budapest; red, white and green, one third each. -->
+<defs><linearGradient id="hu" gradientUnits="userSpaceOnUse" x1="0" y1="7" x2="0" y2="49">
+<stop offset=".3333" stop-color="#d8323f"/><stop offset=".3333" stop-color="#fff"/><stop offset=".6667" stop-color="#fff"/><stop offset=".6667" stop-color="#4c9a68"/></linearGradient></defs>
+<style>
+.bg{fill:#c4d9de;stroke:#5d7f87}.edge{stroke:#27474e}
+@media(prefers-color-scheme:dark){.bg{fill:#15292b;stroke:#4d7276}.edge{stroke:#15292b}}
+</style>
+<rect class="bg" x="1" y="1" width="102" height="54" rx="9" stroke-width="1.500"/>
+<!-- thin dark edge, so that the white stays visible on light backgrounds -->
+<g class="edge" fill="none" stroke-linejoin="round"><path stroke-width="2.600" d="M38 12Q52 44 66 12M38 15.500Q52 47.500 66 15.500M30 12Q20 29 4 32M74 12Q84 29 100 32"/>
+<path stroke-width="1.900" d="M42 24v12M45.300 28v8M48.700 30v6M52 31v5M55.300 30v6M58.700 28v8M62 24v12M26 19v17M22 24v12M18 27v9M14 29v7M10 31v5M78 19v17M82 24v12M86 27v9M90 29v7M94 31v5"/>
+
+<path stroke-width="1.200" d="M4 35h96v4H4zM27 39h14v7l2 3H25l2-3zM63 39h14v7l2 3H61l2-3z"/>
+<path stroke-width="1.200" d="M28 7h12v2.500h-1.500V35h-9V9.500H28zM31.500 35V22a2.500 2.500 0 0 1 5 0v13zM64 7h12v2.500h-1.500V35h-9V9.500H64zM67.500 35V22a2.500 2.500 0 0 1 5 0v13z"/>
+</g>
+<g fill="none" stroke="url(#hu)" stroke-width="1.600">
+<path d="M38 12Q52 44 66 12M38 15.500Q52 47.500 66 15.500M30 12Q20 29 4 32M74 12Q84 29 100 32"/>
+<path stroke-width="1" d="M42 24v12M45.300 28v8M48.700 30v6M52 31v5M55.300 30v6M58.700 28v8M62 24v12M26 19v17M22 24v12M18 27v9M14 29v7M10 31v5M78 19v17M82 24v12M86 27v9M90 29v7M94 31v5"/>
+</g>
+<g fill="url(#hu)">
+<path d="M4 35h96v4H4zM27 39h14v7l2 3H25l2-3zM63 39h14v7l2 3H61l2-3z"/>
+<path fill-rule="evenodd" d="M28 7h12v2.500h-1.500V35h-9V9.500H28zM31.500 35V22a2.500 2.500 0 0 1 5 0v13zM64 7h12v2.500h-1.500V35h-9V9.500H64zM67.500 35V22a2.500 2.500 0 0 1 5 0v13z"/>
+</g>
+</svg>

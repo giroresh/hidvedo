@@ -1,0 +1,41 @@
+# -> /etc/containers/systemd/hidvedo-portal.container
+#
+# The guest portal: only serves one-time links. Optional; without it, links
+# only work inside your network.
+#
+# It has NO network at all. systemd opens the port (hidvedo-portal.socket) and
+# hands it over. So the portal can answer, but never connect to anything itself.
+# There is no [Install] part: the socket starts it when someone knocks.
+[Unit]
+Description=HídVédő guest portal for one-time links
+Requires=hidvedo-portal.socket
+After=hidvedo-portal.socket
+
+[Container]
+ContainerName=hidvedo-portal
+Image=localhost/hidvedo-portal:0.0.1
+Pull=missing
+
+User=734
+Group=734
+Network=none
+
+Environment=HIDVEDO_PORTAL_SOCKET=/run/hidvedo-portal/server.sock
+Environment=HIDVEDO_PORTAL_TLS_DIR=/etc/hidvedo/portal-tls
+Volume=/run/hidvedo-portal:/run/hidvedo-portal:ro
+# tls.crt and tls.key, readable for the group hidvedo-portal
+Volume=/etc/hidvedo/portal-tls:/etc/hidvedo/portal-tls:ro
+
+ReadOnly=true
+DropCapability=all
+NoNewPrivileges=true
+PidsLimit=64
+
+Notify=true
+LogDriver=passthrough
+
+[Service]
+Restart=on-failure
+RestartSec=5
+TimeoutStartSec=60
+MemoryMax=128M

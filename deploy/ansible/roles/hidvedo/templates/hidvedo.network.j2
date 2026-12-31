@@ -1,0 +1,9 @@
+# {{ ansible_managed }}
+[Unit]
+Description=HídVédő network
+
+[Network]
+NetworkName=hidvedo
+InterfaceName=hidvedo0
+Subnet={{ hidvedo_container_subnet }}
+Options=isolate=strict

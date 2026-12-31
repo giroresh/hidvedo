@@ -1,0 +1,32 @@
+# SPDX-License-Identifier: MPL-2.0
+---
+- name: Connection, service
+  ansible.builtin.copy:
+    src: systemd/hidvedo-agent-link.service
+    dest: /etc/systemd/system/hidvedo-agent-link.service
+    mode: "0644"
+  notify: Restart the connection
+
+- name: Connection, did this server join?
+  ansible.builtin.stat:
+    path: /var/lib/hidvedo-link/link.json
+  register: hidvedo_link
+
+- name: Connection, stop if there is no code
+  ansible.builtin.assert:
+    that: hidvedo_link.stat.exists or hidvedo_join_code | length > 0
+    fail_msg: This server didn't join yet. Make a code in the page and set hidvedo_join_code.
+    quiet: true
+  when: not ansible_check_mode
+
+# A code that was used already doesn't work again. That is fine if we are a member.
+- name: Connection, join
+  ansible.builtin.command:
+    argv: [/usr/local/bin/hidvedo-agent, join, "{{ hidvedo_join_address }}"]
+    stdin: "{{ hidvedo_join_code }}"
+  no_log: true
+  register: hidvedo_join
+  changed_when: hidvedo_join.rc == 0
+  failed_when: hidvedo_join.rc != 0 and not hidvedo_link.stat.exists
+  when: hidvedo_join_code | length > 0 and not ansible_check_mode
+  notify: Restart the connection

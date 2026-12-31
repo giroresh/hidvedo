@@ -1,0 +1,54 @@
+# -> /etc/systemd/system/hidvedo.service
+#
+# The server WITHOUT a container. Same name as the quadlet on purpose:
+# install only one of the two.
+[Unit]
+Description=HídVédő server
+Wants=network-online.target
+After=network-online.target
+Wants=hidvedo-agent.socket
+After=hidvedo-agent.socket
+
+[Service]
+Type=notify
+ExecStart=/usr/local/bin/hidvedo serve
+User=hidvedo
+Group=hidvedo
+Environment=HIDVEDO_LISTEN=127.0.0.1:8733
+Environment=HIDVEDO_DATA_DIR=/var/lib/hidvedo
+Environment=HIDVEDO_KEY_DIR=/var/lib/hidvedo-keys
+Environment=HIDVEDO_AGENT_SOCKET=/run/hidvedo-agent/agent.sock
+Environment=HIDVEDO_PORTAL_SOCKET=/run/hidvedo-portal/server.sock
+Restart=on-failure
+RestartSec=5
+MemoryMax=512M
+
+StateDirectory=hidvedo hidvedo-keys
+StateDirectoryMode=0700
+ReadWritePaths=/run/hidvedo-portal
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+NoNewPrivileges=true
+CapabilityBoundingSet=
+UMask=0077
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectProc=invisible
+ProcSubset=pid
+ProtectClock=true
+ProtectHostname=true
+ProtectControlGroups=true
+ProtectKernelLogs=true
+ProtectKernelModules=true
+ProtectKernelTunables=true
+LockPersonality=true
+MemoryDenyWriteExecute=true
+RestrictNamespaces=true
+RestrictRealtime=true
+RestrictSUIDSGID=true
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+
+[Install]
+WantedBy=multi-user.target

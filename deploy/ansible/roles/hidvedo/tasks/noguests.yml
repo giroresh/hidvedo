@@ -1,0 +1,31 @@
+# SPDX-License-Identifier: MPL-2.0
+---
+- name: Guests, is the start with the computer there?
+  ansible.builtin.stat:
+    path: /etc/systemd/system/hidvedo-agent-guests.service
+  register: hidvedo_guests_unit
+
+- name: Guests, no start with the computer
+  ansible.builtin.systemd_service:
+    name: hidvedo-agent-guests.service
+    enabled: false
+    state: stopped
+  when: hidvedo_guests_unit.stat.exists
+
+- name: Guests, remove the files
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: absent
+  loop:
+    - /etc/systemd/system/hidvedo-agent.service.d/guests.conf
+    - /etc/systemd/system/hidvedo-agent-guests.service
+    - /var/lib/hidvedo-agent/guests.json
+  notify: Restart the agent
+  register: hidvedo_guests_files
+
+- name: Guests, remove the firewall rules
+  ansible.builtin.command: nft delete table inet hidvedo
+  register: hidvedo_guests_table
+  changed_when: hidvedo_guests_table.rc == 0
+  failed_when: false
+  when: hidvedo_guests_files is changed and not ansible_check_mode

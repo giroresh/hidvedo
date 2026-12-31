@@ -1,0 +1,60 @@
+# SPDX-License-Identifier: MPL-2.0
+---
+- name: Image from a file
+  when: hidvedo_image_archive | length > 0
+  block:
+    - name: Image, copy the file
+      ansible.builtin.copy:
+        src: "{{ hidvedo_image_archive }}"
+        dest: /etc/hidvedo/image.tar
+        mode: "0600"
+      register: hidvedo_archive
+      when: not ansible_check_mode or not hidvedo_folders is changed
+
+    - name: Image, is it there?
+      ansible.builtin.command:
+        argv: [podman, image, exists, "{{ hidvedo_image }}"]
+      register: hidvedo_image_there
+      changed_when: false
+      failed_when: hidvedo_image_there.rc > 1
+      check_mode: false
+
+    - name: Image, load it
+      ansible.builtin.command:
+        argv: [podman, load, --quiet, --input, /etc/hidvedo/image.tar]
+      when: hidvedo_archive is changed or hidvedo_image_there.rc != 0
+      changed_when: true
+      notify: Restart the server
+
+- name: Container, own network
+  ansible.builtin.template:
+    src: hidvedo.network.j2
+    dest: /etc/containers/systemd/hidvedo.network
+    mode: "0644"
+  notify: Make the network again
+
+- name: Container, base file
+  ansible.builtin.copy:
+    src: quadlet/hidvedo.container
+    dest: /etc/containers/systemd/hidvedo.container
+    mode: "0644"
+  notify: Restart the server
+
+- name: Container, folder for own settings
+  ansible.builtin.file:
+    path: /etc/containers/systemd/hidvedo.container.d
+    state: directory
+    mode: "0755"
+
+- name: Container, own settings
+  ansible.builtin.template:
+    src: container.conf.j2
+    dest: /etc/containers/systemd/hidvedo.container.d/ansible.conf
+    mode: "0644"
+  notify: Restart the server
+  when: not ansible_check_mode or not hidvedo_folders is changed
+
+- name: No plain service next to the container
+  ansible.builtin.file:
+    path: /etc/systemd/system/hidvedo.service
+    state: absent

@@ -1,0 +1,303 @@
+# SPDX-License-Identifier: MPL-2.0
+---
+- name: Check the settings
+  ansible.builtin.assert:
+    that:
+      - hidvedo_agent_interfaces | length + hidvedo_agent_create | length > 0
+      - hidvedo_agent_binary | length > 0
+      - hidvedo_mode != 'service' or hidvedo_server_binary | length > 0
+      - hidvedo_tls != 'files' or (hidvedo_tls_cert | length > 0 and hidvedo_tls_key | length > 0)
+      - hidvedo_oidc_issuer | length == 0 or [hidvedo_oidc_client_id, hidvedo_oidc_client_secret, hidvedo_public_url] | select | length == 3
+      - hidvedo_ldap_address | length == 0 or [hidvedo_ldap_bind_dn, hidvedo_ldap_password, hidvedo_ldap_base_dn] | select | length == 3
+      - not hidvedo_portal or (hidvedo_portal_url | length > 0 and (hidvedo_mode == 'container' or hidvedo_portal_binary | length > 0))
+      - not hidvedo_portal or hidvedo_mode != 'agent'
+      - hidvedo_agents_listen | length > 0 or hidvedo_agents_address | length == 0
+      - hidvedo_agents_address | length > 0 or hidvedo_agents_listen | length == 0
+      - hidvedo_mode != 'agent' or hidvedo_join_address | length > 0
+    fail_msg: Something needed is missing. "ansible-doc -t role hidvedo" explains all values.
+    quiet: true
+
+- name: Look for the WireGuard files
+  ansible.builtin.stat:
+    path: "/etc/wireguard/{{ item }}.conf"
+    get_checksum: false
+  loop: "{{ hidvedo_agent_interfaces }}"
+  register: hidvedo_conf
+
+- name: Stop if an interface doesn't exist
+  ansible.builtin.assert:
+    that: item.stat.exists
+    fail_msg: >-
+      /etc/wireguard/{{ item.item }}.conf doesn't exist. Take the name out of hidvedo_agent_interfaces,
+      or put it into hidvedo_agent_create to create it in the page.
+    quiet: true
+  loop: "{{ hidvedo_conf.results }}"
+  loop_control:
+    label: "{{ item.item }}"
+
+# ---- users and folders
+- name: Users
+  ansible.builtin.copy:
+    src: sysusers.d/hidvedo.conf
+    dest: /etc/sysusers.d/hidvedo.conf
+    mode: "0644"
+  register: hidvedo_users
+
+- name: Folders
+  ansible.builtin.copy:
+    src: tmpfiles.d/hidvedo.conf
+    dest: /etc/tmpfiles.d/hidvedo.conf
+    mode: "0644"
+  register: hidvedo_folders
+
+- name: Create users and folders
+  ansible.builtin.command: "{{ item }}"
+  loop:
+    - systemd-sysusers /etc/sysusers.d/hidvedo.conf
+    - systemd-tmpfiles --create /etc/tmpfiles.d/hidvedo.conf
+  when: hidvedo_users is changed or hidvedo_folders is changed
+  changed_when: true
+
+- name: Read the number of the user
+  ansible.builtin.getent:
+    database: passwd
+    key: hidvedo
+  when: not ansible_check_mode
+
+- name: Stop if the number is another one
+  ansible.builtin.assert:
+    that: ansible_facts.getent_passwd.hidvedo[1] == '733'
+    fail_msg: The user hidvedo exists with another number than 733. The container needs 733.
+    quiet: true
+  when: not ansible_check_mode and hidvedo_mode == 'container'
+
+# ---- agent
+- name: Agent, program
+  ansible.builtin.copy:
+    src: "{{ hidvedo_agent_binary }}"
+    dest: /usr/local/bin/hidvedo-agent
+    mode: "0755"
+  notify: Restart the agent
+
+- name: Agent, settings and limits
+  ansible.builtin.template:
+    src: agent.env.j2
+    dest: /etc/hidvedo/agent.env
+    mode: "0644"
+  notify: Restart the agent
+  when: not ansible_check_mode or not hidvedo_folders is changed
+
+- name: Agent, service
+  ansible.builtin.copy:
+    src: "systemd/hidvedo-agent.{{ item }}"
+    dest: "/etc/systemd/system/hidvedo-agent.{{ item }}"
+    mode: "0644"
+  loop: [service, socket]
+  notify: "{{ 'Restart the socket' if item == 'socket' else 'Restart the agent' }}"
+
+- name: Agent, folder for permissions
+  ansible.builtin.file:
+    path: /etc/systemd/system/hidvedo-agent.service.d
+    state: directory
+    mode: "0755"
+
+- name: Agent, give permissions
+  ansible.builtin.copy:
+    src: "systemd/agent-permissions/{{ item.key }}.conf"
+    dest: "/etc/systemd/system/hidvedo-agent.service.d/{{ item.key }}.conf"
+    mode: "0644"
+  loop: "{{ hidvedo_permissions | dict2items | selectattr('value') }}"
+  loop_control: &permission
+    label: "{{ item.key }}"
+  notify: Restart the agent
+
+- name: Agent, take permissions back
+  ansible.builtin.file:
+    path: "/etc/systemd/system/hidvedo-agent.service.d/{{ item.key }}.conf"
+    state: absent
+  loop: "{{ hidvedo_permissions | dict2items | rejectattr('value') }}"
+  loop_control: *permission
+  notify: Restart the agent
+
+- name: Agent, units that start new interfaces
+  ansible.builtin.copy:
+    src: "systemd/hidvedo-agent-start@.{{ item }}"
+    dest: "/etc/systemd/system/hidvedo-agent-start@.{{ item }}"
+    mode: "0644"
+  loop: [path, service]
+  when: hidvedo_agent_create | length > 0
+
+- name: Agent, look for units of interfaces that may not be created any more
+  ansible.builtin.find:
+    paths: /etc/systemd/system/multi-user.target.wants
+    patterns: "hidvedo-agent-start@*.path"
+    file_type: link
+  register: hidvedo_starts
+
+- name: Agent, take the permission to create an interface back
+  ansible.builtin.systemd_service:
+    name: "{{ item.path | basename }}"
+    enabled: false
+    state: stopped
+  loop: "{{ hidvedo_starts.files }}"
+  loop_control:
+    label: "{{ item.path | basename }}"
+  when: (item.path | basename | regex_replace('^hidvedo-agent-start@(.*)\\.path$', '\\1')) not in hidvedo_agent_create
+
+- name: Agent, wait for new interfaces
+  ansible.builtin.systemd_service:
+    name: "hidvedo-agent-start@{{ item }}.path"
+    enabled: true
+    state: started
+    daemon_reload: true
+  loop: "{{ hidvedo_agent_create }}"
+  when: not ansible_check_mode
+
+- name: Agent, give the permission to hold guests back
+  ansible.builtin.copy:
+    src: systemd/agent-permissions/guests.conf
+    dest: /etc/systemd/system/hidvedo-agent.service.d/guests.conf
+    mode: "0644"
+  when: hidvedo_agent_guests
+  notify: Restart the agent
+
+- name: Agent, rules for guests at the start of the computer
+  ansible.builtin.copy:
+    src: systemd/hidvedo-agent-guests.service
+    dest: /etc/systemd/system/hidvedo-agent-guests.service
+    mode: "0644"
+  when: hidvedo_agent_guests
+
+- name: Agent, start the rules for guests with the computer
+  ansible.builtin.systemd_service:
+    name: hidvedo-agent-guests.service
+    enabled: true
+    daemon_reload: true
+  when: hidvedo_agent_guests and not ansible_check_mode
+
+- name: Agent, take the permission for guests back
+  ansible.builtin.include_tasks: noguests.yml
+  when: not hidvedo_agent_guests
+
+- name: Agent, connection to HídVédő on another computer
+  ansible.builtin.include_tasks: link.yml
+  when: hidvedo_join_address | length > 0
+
+- name: Agent, no connection to another computer
+  ansible.builtin.include_tasks: nolink.yml
+  when: hidvedo_join_address | length == 0
+
+# ---- server
+- name: Secret of the login service
+  ansible.builtin.copy:
+    content: "{{ hidvedo_oidc_client_secret }}\n"
+    dest: /etc/hidvedo/oidc-secret
+    owner: root
+    group: hidvedo
+    mode: "0640"
+  no_log: true
+  when: hidvedo_oidc_issuer | length > 0 and not ansible_check_mode
+  notify: Restart the server
+
+- name: No secret without a login service
+  ansible.builtin.file:
+    path: /etc/hidvedo/oidc-secret
+    state: absent
+  when: hidvedo_oidc_issuer | length == 0
+
+- name: Password for LDAP
+  ansible.builtin.copy:
+    content: "{{ hidvedo_ldap_password }}\n"
+    dest: /etc/hidvedo/ldap-password
+    owner: root
+    group: hidvedo
+    mode: "0640"
+  no_log: true
+  when: hidvedo_ldap_address | length > 0 and not ansible_check_mode
+  notify: Restart the server
+
+- name: No password without LDAP
+  ansible.builtin.file:
+    path: /etc/hidvedo/ldap-password
+    state: absent
+  when: hidvedo_ldap_address | length == 0
+
+- name: Password of the database
+  ansible.builtin.copy:
+    content: "{{ hidvedo_database_password }}\n"
+    dest: /etc/hidvedo/database-password
+    owner: root
+    group: hidvedo
+    mode: "0640"
+  no_log: true
+  when: hidvedo_database_url | length > 0 and hidvedo_database_password | length > 0 and not ansible_check_mode
+  notify: Restart the server
+
+- name: No password without a database server
+  ansible.builtin.file:
+    path: /etc/hidvedo/database-password
+    state: absent
+  when: hidvedo_database_url | length == 0 or hidvedo_database_password | length == 0
+
+- name: Server as a container
+  ansible.builtin.include_tasks: container.yml
+  when: hidvedo_mode == 'container'
+
+- name: Server as a service
+  ansible.builtin.include_tasks: service.yml
+  when: hidvedo_mode == 'service'
+
+# ---- guest portal
+- name: Guest portal
+  ansible.builtin.include_tasks: portal.yml
+  when: hidvedo_portal
+
+- name: No guest portal
+  ansible.builtin.include_tasks: noportal.yml
+  when: not hidvedo_portal
+
+# ---- start
+- name: Restart what changed
+  ansible.builtin.meta: flush_handlers
+
+- name: Start the socket of the agent
+  ansible.builtin.systemd_service:
+    name: hidvedo-agent.socket
+    enabled: true
+    state: started
+    daemon_reload: true
+  when: not ansible_check_mode
+
+- name: Start the connection to HídVédő on another computer
+  ansible.builtin.systemd_service:
+    name: hidvedo-agent-link.service
+    enabled: true
+    state: started
+    daemon_reload: true
+  when: hidvedo_join_address | length > 0 and not ansible_check_mode
+
+- name: Start the server
+  ansible.builtin.systemd_service:
+    name: hidvedo.service
+    # A quadlet starts at boot by itself, "enable" would fail.
+    enabled: "{{ omit if hidvedo_mode == 'container' else true }}"
+    state: started
+  when: hidvedo_mode != 'agent' and not ansible_check_mode
+
+- name: Start the port of the guest portal
+  ansible.builtin.systemd_service:
+    name: hidvedo-portal.socket
+    enabled: true
+    state: started
+  when: hidvedo_portal and not ansible_check_mode
+
+- name: Ask the server whether it is well
+  ansible.builtin.uri:
+    url: "{{ 'http' if hidvedo_tls == 'none' else 'https' }}://{{ hidvedo_listen }}/api/v1/health"
+    validate_certs: false # only this computer, and its own certificate isn't known here
+    use_proxy: false
+  register: hidvedo_health
+  retries: 10
+  delay: 1
+  until: hidvedo_health is success
+  when: hidvedo_mode != 'agent' and not ansible_check_mode
