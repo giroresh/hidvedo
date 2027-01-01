@@ -1,4 +1,5 @@
 #!/bin/bash
+# SPDX-License-Identifier: MPL-2.0
 # Tests the agent with real WireGuard in isolated namespaces. Needs no root and
 # doesn't touch the interfaces of this computer.
 #   test/agent-real.sh          (needs: go, wg, ip, unshare, curl, systemd-socket-activate)
@@ -107,7 +108,7 @@ nft flush ruleset; reach 8081 && has "$(curl -sS -m 5 --unix-socket g http://a/v
 guests "$only" >/dev/null; ! reach 8081 && ok "the next check brings the rules back" || fail "rules came back"
 nft flush ruleset; ./hidvedo-agent guests -dir "$T" && reach 8080 && ! reach 8081 && ok "the rules are there at the start of the computer" || fail "rules at boot"
 # At the start, the agent may not know an interface, for example one that was created.
-nft flush ruleset; HIDVEDO_AGENT_INTERFACES= ./hidvedo-agent guests -dir "$T" && ! reach 8081 && ok "also those of an interface it doesn't look after then" || fail "rules at boot without the name"
+nft flush ruleset; HIDVEDO_AGENT_INTERFACES='' ./hidvedo-agent guests -dir "$T" && ! reach 8081 && ok "also those of an interface it doesn't look after then" || fail "rules at boot without the name"
 nft flush ruleset; printf 'add table inet hidvedo\nadd chain inet hidvedo from_guests\n' | nft -f -
 has "$(curl -sS -m 5 --unix-socket g http://a/v1/interfaces)" '"restricted":[]' "other rules in our table: the agent sees it"
 guests "$only" >/dev/null; ! reach 8081 && ok "and repairs them" || fail "rules repaired"

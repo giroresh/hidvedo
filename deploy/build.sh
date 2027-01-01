@@ -1,4 +1,5 @@
 #!/bin/bash
+# SPDX-License-Identifier: MPL-2.0
 # Builds everything for an installation into the folder build:
 #   hidvedo.tar    image of the server, for podman
 #   hidvedo-portal.tar  image of the guest portal

@@ -1,4 +1,5 @@
 #!/bin/bash
+# SPDX-License-Identifier: MPL-2.0
 # The whole tool, clicked through in a real browser: server, web page, agent and
 # real WireGuard. Needs no root and doesn't touch the interfaces of this computer:
 # WireGuard and the agent live in isolated namespaces.

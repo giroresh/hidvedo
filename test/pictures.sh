@@ -1,4 +1,5 @@
 #!/bin/bash
+# SPDX-License-Identifier: MPL-2.0
 # Makes the pictures for the README, with made-up data and real connections:
 #   test/pictures.sh          (needs the same as test/e2e.sh)
 set -euo pipefail

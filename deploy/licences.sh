@@ -1,4 +1,5 @@
 #!/bin/sh
+# SPDX-License-Identifier: MPL-2.0
 # Prints the licences of Go and of every Go library that ends up in the programs.
 # deploy/container/Containerfile puts them into the programs and next to them.
 set -eu

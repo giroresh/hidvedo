@@ -1,4 +1,5 @@
 #!/bin/bash
+# SPDX-License-Identifier: MPL-2.0
 # Tests the LDAP login with a real LLDAP and made-up people. Leaves nothing behind.
 #   test/lldap.sh          (needs: go, podman, curl, jq, openssl)
 set -euo pipefail

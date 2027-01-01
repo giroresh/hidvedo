@@ -1,0 +1,55 @@
+# Checks before every commit, with pre-commit (https://pre-commit.com).
+# Also needed: gitleaks, shellcheck, ansible-lint, Go, and "npm ci" in the folder web.
+#   pre-commit install             once per clone
+#   pre-commit run --all-files     checks everything, not only the staged files
+exclude: ^LICENSE$    # stays word for word
+
+repos:
+  - repo: https://github.com/pre-commit/pre-commit-hooks
+    rev: v6.0.0
+    hooks:
+      - id: check-json
+        exclude: tsconfig\.json$    # may contain comments
+      - id: check-yaml
+      - id: check-xml
+      - id: check-merge-conflict
+        args: [--assume-in-merge]
+      - id: check-added-large-files
+        args: [--maxkb=1024]
+      - id: check-executables-have-shebangs
+      - id: trailing-whitespace
+        args: [--markdown-linebreak-ext=md]
+      - id: end-of-file-fixer
+
+  - repo: local
+    hooks:
+      - id: gitleaks
+        name: gitleaks (secrets)
+        entry: gitleaks git --pre-commit --staged --redact --no-banner --log-level error --verbose
+        language: system
+        pass_filenames: false
+        always_run: true
+      - id: licence
+        name: licence line in every source file
+        entry: 'SPDX-License-Identifier: MPL-2\.0'
+        language: pygrep
+        args: [--negate]
+        files: \.(go|ts|tsx|mjs|css|sh)$
+      - id: shellcheck
+        name: shellcheck
+        # SC2337: our scripts only search short output with "grep -q"
+        entry: shellcheck --severity=warning --exclude=SC2337
+        language: system
+        types: [shell]
+      - id: ansible-lint
+        name: ansible-lint
+        entry: bash -c 'cd deploy/ansible && exec ansible-lint --offline'
+        language: system
+        files: ^deploy/ansible/
+        pass_filenames: false
+      - id: check
+        name: test/check.sh (format, unit tests, web page)
+        entry: test/check.sh
+        language: system
+        files: ^(api|cmd|internal|web)/|^go\.(mod|sum)$|^test/check\.sh$|^deploy/
+        pass_filenames: false

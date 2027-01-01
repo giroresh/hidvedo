@@ -114,7 +114,7 @@ await fill(t("g_code"), code.toLowerCase()); await press(t("g_show")); await see
 const guest = await ev(`document.querySelector("details").open = true, document.querySelector("details pre").innerText + "\\n"`); connect(guest); check(ping(), "real WireGuard connects with the profile of the link"); await sees(t("g_connected"), "the guest sees it", 9000);
 check(await ev(`fetch("/api/v1/peers").then((r) => r.status)`) === 404 && await ev(`fetch("/").then((r) => r.status)`) === 404, "nothing else is behind the portal");
 await cd("Page.navigate", { url: "about:blank" }); await sleep(200); await cd("Page.navigate", { url: link }); await sees(t("e_link_used"), "the link doesn't work twice");
-await cd("Page.navigate", { url: base }); await sees("Guest"); 
+await cd("Page.navigate", { url: base }); await sees("Guest");
 
 // ---- the firewall for any device, and what the owner has to open
 await go("#/new"); await choose(t("phone")); await fill(t("name"), "Limited"); await press(t("next")); await choose("CRM"); await choose(t("enforce")); await shot("enforce"); await press(t("next")); await sees(t("q3")); await press(t("next"));
@@ -130,7 +130,7 @@ await sees(t("e_guests_not_permitted"), "one way isn't promised without the fire
 await sees(t("e_network_not_permitted"), "a network that root didn't allow leads back to the field"); await shot("network1"); await fill(t("behind"), "192.168.50.0/24"); await press(t("next")); await press(t("next")); await press(t("next"));
 await sees(t("os_title"), "the page says what is to do on the other side"); await sees("10.0.0.0/24"); await shot("network4"); check(inside("ip route show 192.168.50.0/24").includes("dev wgt0"), "the route is there");
 await go("#/reach"); await unfold(t("networks")); await sees("192.168.50.0/24", "the network is in the list to choose from");
-await go("#/"); await press("Office", "a"); await sees(t("not_held_net")); await shot("network-details"); 
+await go("#/"); await press("Office", "a"); await sees(t("not_held_net")); await shot("network-details");
 
 // ---- nothing stored: the browser makes the key
 await go("#/settings"); await unfold(t("s_card")); await until(() => ev(`!!${find(".opt b", t("s_none"))}`)); await choose(t("s_none")); await press(t("save"), "button"); await sees(t("s_saved"));

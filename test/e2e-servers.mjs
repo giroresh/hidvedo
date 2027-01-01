@@ -43,7 +43,7 @@ await cd("Emulation.clearDeviceMetricsOverride");
 await go("#/agent/" + id); await unfold(t("srv_entry")); await press(t("srv_make")); await sees(`hidvedo-agent join ${calls}`);
 const again = await ev(`[...document.querySelectorAll(".cmd code")].map((x) => x.innerText).find((x) => /^[\\w-]{43}$/.test(x))`); fs.mkdirSync(`${T}/link2`, { mode: 0o700 });
 execFileSync(`${T}/hidvedo-agent`, ["join", "-dir", `${T}/link2`, calls], { input: again + "\n" }); await sees(t("srv_off"), "a new agent joined, the old one is out", 12000);
-await press(t("srv_forget")); await press(t("srv_forget"), ".note button"); await sees(t("e_host_has_interfaces"), "a server that is still managed isn't forgotten"); 
+await press(t("srv_forget")); await press(t("srv_forget"), ".note button"); await sees(t("e_host_has_interfaces"), "a server that is still managed isn't forgotten");
 await go("#/interface/" + farIface); await press(t("release")); await press(t("release"), ".note button"); await sleep(400); await go("#/agent/" + id); await unfold(t("srv_entry")); await press(t("srv_forget")); await press(t("srv_forget"), ".note button");
 check(await until(async () => !(await body()).includes("Vienna")), "the server is forgotten"); check(far("wg show wgt0").includes("listening port: 51999"), "its tunnels keep running to the end");
 check(!fs.readFileSync(`${T}/server.log`, "utf8").includes(joinCode) && !fs.readFileSync(`${T}/data/hidvedo.db`).includes(joinCode), "no code in log or database");

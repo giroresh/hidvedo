@@ -16,6 +16,16 @@ go build ./cmd/hidvedo ./cmd/hidvedo-agent ./cmd/hidvedo-portal ./cmd/hidvedo-tu
 | `test/e2e.sh` | HídVédő as a whole in a real browser (Chrome) with real WireGuard, also isolated. With a folder as argument, it saves pictures of the page |
 | `test/pictures.sh` | Makes the pictures in `docs/pictures` again, with made-up data |
 
+## Checks before every commit
+
+The checks run by themselves with [pre-commit](https://pre-commit.com). Install `pre-commit`, `gitleaks`, `shellcheck` and `ansible-lint`, then run once in your copy of the repository:
+
+```
+pre-commit install
+```
+
+Every commit is then checked for secrets, licence lines, mistakes in scripts and in the Ansible role, and with `test/check.sh`. `pre-commit run --all-files` checks everything without a commit.
+
 To test with PostgreSQL, set `HIDVEDO_TEST_POSTGRES` to a server only for tests. Without it, the tests use SQLite.
 
 The agent also works alone. It shows your interfaces, compares the file with what is really running, and changes nothing:
