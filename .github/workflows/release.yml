@@ -1,0 +1,88 @@
+# SPDX-License-Identifier: MPL-2.0
+# A tag like v0.1.0 makes a release: tests, container images for amd64 and arm64
+# at ghcr.io, and the programs on the release page.
+# Started by hand ("Run workflow") it only tests and builds, and publishes nothing.
+name: release
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions: {}          # every job gets only what it needs
+concurrency: release
+
+env:
+  TAG: ${{ github.ref_type == 'tag' && github.ref_name || '' }}
+  IMAGE: ghcr.io/${{ github.repository }}
+  GH_TOKEN: ${{ github.token }}
+  GH_REPO: ${{ github.repository }}
+
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write    # for the draft of the release
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1    # v7.0.1
+        with:
+          persist-credentials: false
+      - name: The tag must be the version in the program
+        if: env.TAG != ''
+        run: grep -qxF "const Version = \"${TAG#v}\"" internal/server/catalog.go
+      - run: cd web && npm ci --ignore-scripts
+      - run: test/check.sh
+      - name: Draft of the release
+        if: env.TAG != ''
+        run: gh release create "$TAG" --draft --verify-tag --generate-notes
+
+  build:
+    needs: test
+    strategy:
+      matrix:
+        include:
+          - {arch: amd64, runner: ubuntu-24.04}
+          - {arch: arm64, runner: ubuntu-24.04-arm}
+    runs-on: ${{ matrix.runner }}
+    permissions:
+      contents: write    # for the files of the release
+      packages: write    # for the images
+    env:
+      ARCH: ${{ matrix.arch }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1    # v7.0.1
+        with:
+          persist-credentials: false
+      - run: command -v podman || { sudo apt-get update && sudo apt-get install -y podman; }
+      - run: deploy/build.sh "$ARCH"
+      - name: Images
+        if: env.TAG != ''
+        run: |
+          v=${TAG#v}
+          podman login ghcr.io -u "$GITHUB_ACTOR" --password-stdin <<<"$GH_TOKEN"
+          podman push "localhost/hidvedo:$v" "docker://$IMAGE:$v-$ARCH"
+          podman push "localhost/hidvedo-portal:$v" "docker://$IMAGE-portal:$v-$ARCH"
+      - name: Programs
+        if: env.TAG != ''
+        run: |
+          f="hidvedo-${TAG#v}-linux-$ARCH.tar.gz"
+          tar -C build -czf "$f" hidvedo hidvedo-agent hidvedo-portal hidvedo-tui LICENSE LICENCES.txt
+          sha256sum "$f" > "$f.sha256"
+          gh release upload "$TAG" "$f" "$f.sha256"
+
+  publish:
+    needs: build
+    if: github.ref_type == 'tag'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+      packages: write
+    steps:
+      - name: One name for both processors
+        run: |
+          v=${TAG#v}
+          podman login ghcr.io -u "$GITHUB_ACTOR" --password-stdin <<<"$GH_TOKEN"
+          for i in "$IMAGE" "$IMAGE-portal"; do
+            podman manifest create "$i:$v" "docker://$i:$v-amd64" "docker://$i:$v-arm64"
+            podman manifest push --all "$i:$v" "docker://$i:$v"
+          done
+      - run: gh release edit "$TAG" --draft=false
