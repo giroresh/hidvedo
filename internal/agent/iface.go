@@ -108,6 +108,7 @@ func (a *Agent) ChangeInterface(ctx context.Context, name string, c InterfaceCha
 	var gone []string
 	var addrs []string // of the running interface, before
 	moved := false
+	var routesBack error // set when going back
 	if len(c.Addresses) > 0 && !sameSet(want, have) {
 		if err := a.checkAddresses(name, c.Addresses, file, now); err != nil {
 			return "", err
@@ -133,6 +134,18 @@ func (a *Agent) ChangeInterface(ctx context.Context, name string, c InterfaceCha
 		again := slices.ContainsFunc(added, func(x string) bool {
 			return slices.ContainsFunc(gone, func(y string) bool { return sameRange(x, y) })
 		})
+		// With an address, the system also takes away routes to networks behind devices.
+		routes := func(ctx context.Context) error {
+			if routesElsewhere(old) {
+				return nil
+			}
+			var nets []string
+			for _, p := range now.Peers {
+				nets = append(nets, networksOnly(p.AllowedIPs)...)
+			}
+			return a.addRoutes(ctx, name, nets, true)
+		}
+		steps = append(steps, step{nothing, func(ctx context.Context) error { routesBack = routes(ctx); return routesBack }}) // the last one when going back
 		if again {
 			steps = append(steps, step{nothing, ip("replace", gone...)})
 		}
@@ -145,6 +158,7 @@ func (a *Agent) ChangeInterface(ctx context.Context, name string, c InterfaceCha
 		if again {
 			steps = append(steps, step{ip("replace", added...), nothing})
 		}
+		steps = append(steps, step{routes, nothing})
 		text = wgconf.SetInterface(text, "Address", strings.Join(want, ", "))
 	}
 	if c.ReplaceKey {
@@ -206,7 +220,7 @@ func (a *Agent) ChangeInterface(ctx context.Context, name string, c InterfaceCha
 			if err2 == nil && moved {
 				err2 = a.checkSet(name, addrs, nil)
 			}
-			if bad = errors.Join(bad, err2); bad != nil {
+			if bad = errors.Join(bad, err2, routesBack); bad != nil {
 				bad = errors.Join(append(notes, bad)...)
 				slog.Error("taking a change back failed, please look at the interface", "interface", name, "error", bad)
 			}

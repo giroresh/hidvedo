@@ -136,6 +136,55 @@ func TestChangeInterface(t *testing.T) {
 	}
 }
 
+// A network behind a device: with the address, the system also takes its route away.
+func TestChangeInterfaceKeepsRoutes(t *testing.T) {
+	for name, c := range map[string]struct {
+		table, fail, code string
+		route             bool // must be there at the end
+	}{
+		"change":                     {"", "", "", true},
+		"routes of somebody else":    {"Table = off\n", "", "", false},
+		"back again":                 {"", "private-key /dev/stdin", "change_undone", true},
+		"back again without a route": {"", "route add", "undo_failed", false},
+	} {
+		a, f, file := ifaceAgent(t)
+		if c.table != "" {
+			if err := os.WriteFile(filepath.Join(a.dir, "wg0.conf"), []byte(strings.Replace(file(), "\n\n[Peer]", "\n"+c.table+"\n[Peer]", 1)), 0o600); err != nil {
+				t.Fatal(err)
+			}
+		}
+		state, ip, route := a.state, a.runIP, true
+		a.state = func(ctx context.Context, n string) (*wgstate.Interface, error) {
+			i, err := state(ctx, n)
+			i.Peers = append(i.Peers, wgstate.Peer{PublicKey: key('n'), AllowedIPs: []string{"10.0.0.9/32", "192.168.77.0/24"}})
+			return i, err
+		}
+		a.runIP = func(ctx context.Context, args ...string) error {
+			err := ip(ctx, args...)
+			if args[0] == "address" && args[1] == "del" {
+				route = false
+			}
+			if args[0] == "route" && err == nil {
+				if route {
+					return errors.New("RTNETLINK answers: File exists")
+				}
+				route = args[1] == "add" && args[2] == "192.168.77.0/24"
+			}
+			return err
+		}
+		f.fail = c.fail
+		_, err := a.ChangeInterface(t.Context(), "wg0", InterfaceChange{FileHash: wgconf.Parse([]byte(file())).Hash, Addresses: []string{"10.0.0.7/24", "fd00::1/64"}, ReplaceKey: true})
+		if c.code == "" && err != nil {
+			t.Error(name, err)
+		} else if c.code != "" {
+			wantCode(t, err, c.code)
+		}
+		if route != c.route {
+			t.Errorf("%s: route there: %v", name, route)
+		}
+	}
+}
+
 func TestChangeInterfaceRefuses(t *testing.T) {
 	a, f, file := ifaceAgent(t)
 	hash := wgconf.Parse([]byte(file())).Hash

@@ -139,7 +139,7 @@ nft add table inet mine; guests "" >/dev/null; reach 8081 && nft list tables | g
 unset HIDVEDO_AGENT_ALLOW_GUESTS HIDVEDO_AGENT_STATE_DIR HIDVEDO_AGENT_INTERFACES
 
 # Another network: an office with its own range behind one device.
-systemd-socket-activate -E HIDVEDO_AGENT_INTERFACES=wgt0 -E HIDVEDO_AGENT_ALLOW_CHANGE=yes -E HIDVEDO_AGENT_ALLOW_GUESTS=yes -E HIDVEDO_AGENT_NETWORKS=192.168.77.0/24 -E "HIDVEDO_AGENT_STATE_DIR=$T/state" -l "$T/n" ./hidvedo-agent -dir "$T" 2>net.log & P=$!
+systemd-socket-activate -E HIDVEDO_AGENT_INTERFACES=wgt0 -E HIDVEDO_AGENT_ALLOW_CHANGE=yes -E HIDVEDO_AGENT_ALLOW_GUESTS=yes -E HIDVEDO_AGENT_ALLOW_INTERFACE=yes -E HIDVEDO_AGENT_NETWORKS=192.168.77.0/24 -E "HIDVEDO_AGENT_STATE_DIR=$T/state" -l "$T/n" ./hidvedo-agent -dir "$T" 2>net.log & P=$!
 for _ in $(seq 30); do [ -S n ] && break; sleep .1; done
 netchange() { curl -sS -m 5 --unix-socket n -d "{\"file_hash\":\"$(sha256sum <wgt0.conf | cut -d' ' -f1)\",\"actions\":[$1]}" http://a/v1/interfaces/wgt0/changes; }
 wg genkey >office.key; office=$(wg pubkey <office.key)
@@ -164,6 +164,10 @@ for _ in $(seq 30); do back && break; sleep .1; done
 there && back && ok "both sides reach each other" || fail "both directions"
 curl -sS -m 5 -X PUT --unix-socket n -d '{"guests":[{"addresses":["10.0.0.3/32","192.168.77.0/24"],"allow":[]}]}' http://a/v1/interfaces/wgt0/guests >/dev/null
 there && ! back && ok "one way: we reach the office, it can't start connections" || fail "one way"
+netset() { curl -sS -m 5 --unix-socket n -d "{\"file_hash\":\"$(sha256sum <wgt0.conf | cut -d' ' -f1)\",\"addresses\":[\"$1\"]}" http://a/v1/interfaces/wgt0/settings; }
+has "$(netset 10.0.0.9/24)" public_key "address changed while a network is connected"
+ip route show 192.168.77.0/24 | grep -q "dev wgt0" && ok "its route is still there" || fail "route lost with the address"
+has "$(netset 10.0.0.1/24)" public_key "and back"; there && ok "the network is still reached" || fail "network lost"
 has "$(netchange "{\"do\":\"remove\",\"public_key\":\"$office\"}")" file_hash "network removed"
 [ -z "$(ip route show 192.168.77.0/24)" ] && ok "its route is gone too" || fail "route remains"
 curl -sS -m 5 -X PUT --unix-socket n -d '{"guests":[]}' http://a/v1/interfaces/wgt0/guests >/dev/null
