@@ -27,6 +27,10 @@ type fakeService struct {
 	nonce        string // empty: the right one
 	broken       bool
 	scopes       []string
+	secret, as   string // the only client secret it takes, and where: "header" or "form". Empty: it doesn't look
+	refusal      string // what it answers to a wrong one
+	status       int
+	noToken      bool // ends the connection when asked for a token
 }
 
 func newFakeService(t *testing.T) *fakeService {
@@ -46,6 +50,19 @@ func newFakeService(t *testing.T) *fakeService {
 		send(w, obj{"issuer": f.URL, "authorization_endpoint": f.URL + "/auth", "token_endpoint": f.URL + "/token", "jwks_uri": f.URL + "/keys", "userinfo_endpoint": f.URL + "/info", "scopes_supported": f.scopes, "id_token_signing_alg_values_supported": []string{"ES256"}})
 	})
 	mux.HandleFunc("/token", func(w http.ResponseWriter, r *http.Request) {
+		if f.noToken {
+			panic(http.ErrAbortHandler)
+		}
+		_, got, _ := r.BasicAuth()
+		if f.as == "form" {
+			got = r.PostFormValue("client_secret")
+		}
+		if f.secret != "" && got != f.secret {
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(f.status)
+			send(w, obj{"error": f.refusal, "error_description": "secret detail"})
+			return
+		}
 		h := sha256.Sum256([]byte(r.FormValue("code_verifier")))
 		if b64(h[:]) != f.challenge || r.FormValue("code") != "good" {
 			w.WriteHeader(400)
@@ -175,6 +192,41 @@ func TestLoginServiceDown(t *testing.T) {
 	f.broken = false // it works again without a restart
 	if a := s.do("GET", "/auth/oidc/main/start", nil); !strings.HasPrefix(a.Header.Get("Location"), f.URL) {
 		t.Error(a.Header)
+	}
+}
+
+// The secret is tried before it is stored, in both places a service may want it.
+func TestLoginServiceSecret(t *testing.T) {
+	s := newTest(t)
+	s.admin()
+	s.PublicURL = "https://vpn.example.com"
+	for _, as := range []string{"header", "form"} {
+		for refusal, status := range map[string]int{"invalid_client": 400, "unauthorized_client": 400, "": 401} {
+			f := newFakeService(t)
+			f.secret, f.as, f.refusal, f.status = "right", as, refusal, status
+			in := obj{"issuer": f.URL, "client_id": "tool", "client_secret": "wrong", "user_group": "vpn"}
+			for _, q := range []string{"?dry_run=true", ""} {
+				a := s.do("PUT", "/settings/login-service"+q, in)
+				if a.Code != 422 || !strings.Contains(a.Raw, `"client_secret_refused"`) || !strings.Contains(a.Raw, `"field":"client_secret"`) || strings.Contains(a.Raw, "secret detail") {
+					t.Error(as, refusal, q, a.Code, a.Raw)
+				}
+			}
+			if l := s.service.Load(); l != nil && l.Issuer == f.URL {
+				t.Error("stored although the secret is wrong")
+			}
+			in["client_secret"] = "right"
+			s.want(s.do("PUT", "/settings/login-service", in), 200, "")
+			// Changed at the service later: saving again with an empty field tells it.
+			f.secret = "new"
+			delete(in, "client_secret")
+			s.want(s.do("PUT", "/settings/login-service", in), 422, "invalid_input")
+		}
+	}
+	// It tells its addresses, but doesn't answer when asked.
+	f := newFakeService(t)
+	f.noToken = true
+	if a := s.do("PUT", "/settings/login-service", obj{"issuer": f.URL, "client_id": "tool", "client_secret": "x"}); a.Code != 422 || !strings.Contains(a.Raw, "issuer_unreachable") {
+		t.Error(a.Raw)
 	}
 }
 

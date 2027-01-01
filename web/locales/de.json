@@ -398,6 +398,7 @@
  "e_public_url_missing": "Der Server kennt seine eigene Adresse nicht. Setzen Sie dort zuerst HIDVEDO_PUBLIC_URL.",
  "e_issuer_invalid": "Geben Sie die Adresse des Anmeldedienstes ein, zum Beispiel https://auth.example.com.",
  "e_issuer_unreachable": "Unter dieser Adresse gibt es keinen Anmeldedienst (OIDC), oder dieser Server erreicht ihn nicht. Mehr steht im Protokoll des Servers.",
+ "e_client_secret_refused": "Der Anmeldedienst akzeptiert dieses Client-Secret für diese Client-ID nicht. Geben Sie das Secret selbst ein, nicht seinen Hash.",
  "e_login_for_everyone": "Alle dort dürfen sich anmelden. Nennen Sie eine Gruppe, wenn Sie das nicht möchten.",
  "e_store_not_chosen": "Noch hat niemand entschieden, wo Profile gespeichert werden. Bis dahin liegen sie verschlüsselt in der Datenbank.",
  "e_port_invalid": "Dieser Port ist nicht möglich.",

@@ -260,6 +260,7 @@ Configure them in the page under **Settings**, or on the server with the setting
 
 - Redirect address for the login service: `<HIDVEDO_PUBLIC_URL>/api/v1/auth/oidc/main/callback`
 - **Specify a group of permitted users.** Otherwise everyone in the login service or directory can log in as a member.
+- **Check and connect** tries the client secret at the login service before it is stored.
 - Nested groups are not evaluated.
 
 ## Guest portal

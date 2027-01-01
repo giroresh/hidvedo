@@ -105,7 +105,7 @@ export function Field(p: { label: string; value: string; set: (v: string) => voi
   const id = useId();
   const x = p.field ? p.error?.fields[p.field] : undefined;
   const same = {
-    id, value: p.value, autoComplete: p.auto ?? "off", spellCheck: false, autoFocus: p.focus, "aria-invalid": !!x,
+    id, value: p.value, autoComplete: p.auto ?? (p.type === "password" ? "new-password" : "off") /* or browsers fill in the login password */, spellCheck: false, autoFocus: p.focus, "aria-invalid": !!x,
     "aria-describedby": x || p.hint ? id + "h" : undefined,
     onChange: (e: { target: { value: string } }) => p.set(e.target.value),
   };

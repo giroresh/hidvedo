@@ -548,6 +548,7 @@ var details = map[string]string{
 	"public_url_missing":             "The server doesn't know its own address. Set HIDVEDO_PUBLIC_URL on the host first.",
 	"issuer_invalid":                 "Enter the address of the login service, for example https://auth.example.com.",
 	"issuer_unreachable":             "There is no login service (OIDC) at this address, or this server can't reach it. The log of the server says more.",
+	"client_secret_refused":          "The login service doesn't accept this client ID with this client secret. Enter the secret itself, not its hash.",
 	"login_for_everyone":             "Everyone of the login service may log in. Name a group if you don't want that.",
 	"store_not_chosen":               "Nobody has decided yet where profiles are stored. Until then they are encrypted in the database.",
 	"https_by_proxy":                 "The proxy in front of this page does the encryption.",

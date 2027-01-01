@@ -609,7 +609,7 @@ function Ldap({ old, open, done }: { old: LdapInfo; open: boolean; done: () => v
   const [ok, setOk] = useState<Notice[]>();
   const [off, setOff] = useState(false);
   const { error, busy, run } = useDo();
-  const f = (k: keyof typeof v, label: string, hint?: string, type?: string) => <Field label={label} value={v[k]} set={(x) => setV({ ...v, [k]: x })} hint={hint} type={type} auto={type && "new-password"} error={error} field={k} />;
+  const f = (k: keyof typeof v, label: string, hint?: string, type?: string) => <Field label={label} value={v[k]} set={(x) => setV({ ...v, [k]: x })} hint={hint} type={type} error={error} field={k} />;
   const save = () => { setOk(undefined); return run(async () => {
     setOk((await put<{ warnings: Notice[] }>("/settings/ldap", { ...v, start_tls: tls })).warnings);
     setV({ ...v, password: "" });

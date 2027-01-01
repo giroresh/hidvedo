@@ -398,6 +398,7 @@
  "e_public_url_missing": "A szerver nem tudja a saját címét. Előbb állítsa be ott a HIDVEDO_PUBLIC_URL értékét.",
  "e_issuer_invalid": "Adja meg a bejelentkezési szolgáltatás címét, például https://auth.example.com.",
  "e_issuer_unreachable": "Ezen a címen nincs bejelentkezési szolgáltatás (OIDC), vagy ez a szerver nem éri el. A szerver naplójában több is van.",
+ "e_client_secret_refused": "A bejelentkezési szolgáltatás nem fogadja el ezt a klienstitkot ehhez a kliensazonosítóhoz. Magát a titkot adja meg, ne a hash-ét.",
  "e_login_for_everyone": "Ott mindenki beléphet. Adjon meg egy csoportot, ha ezt nem szeretné.",
  "e_store_not_chosen": "Még senki nem döntötte el, hol tároljuk a profilokat. Addig titkosítva az adatbázisban vannak.",
  "e_port_invalid": "Ez a port nem lehetséges.",

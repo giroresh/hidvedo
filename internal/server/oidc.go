@@ -59,6 +59,30 @@ func (l *loginService) get(ctx context.Context) (*oidc.Provider, error) {
 	return l.provider, nil
 }
 
+var errSecretRefused = errors.New("the login service doesn't accept this client ID with this secret")
+
+// trySecret asks for a token with a code that can't exist. A service looks at the
+// secret first, so any answer except a refusal of the client means that it is right.
+// Each way to send the secret is asked on its own: a service may take only one, and
+// the library would only tell the answer to the last.
+func (s *Server) trySecret(ctx context.Context, l *loginService, p *oidc.Provider) error {
+	ctx = oidc.ClientContext(ctx, l.client)
+	for _, style := range []oauth2.AuthStyle{oauth2.AuthStyleInHeader, oauth2.AuthStyleInParams} {
+		c := s.oauth(l, p)
+		c.Endpoint.AuthStyle = style
+		_, err := c.Exchange(ctx, "check-of-the-client-secret", oauth2.VerifierOption(oauth2.GenerateVerifier()))
+		var re *oauth2.RetrieveError
+		if err != nil && !errors.As(err, &re) {
+			return err // no answer
+		}
+		refused := re != nil && (re.Response.StatusCode == http.StatusUnauthorized || re.ErrorCode == "invalid_client" || re.ErrorCode == "unauthorized_client")
+		if !refused {
+			return nil
+		}
+	}
+	return errSecretRefused
+}
+
 func (s *Server) oauth(l *loginService, p *oidc.Provider) *oauth2.Config {
 	c := &oauth2.Config{ClientID: l.ClientID, ClientSecret: l.ClientSecret, Endpoint: p.Endpoint(), RedirectURL: s.callbackURL(),
 		Scopes: []string{oidc.ScopeOpenID, "profile", "email"}}

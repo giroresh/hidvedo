@@ -111,7 +111,14 @@ func (s *Server) setLoginService(w http.ResponseWriter, r *http.Request, q *requ
 		o.ClientSecret = old.ClientSecret
 	}
 	l := newLoginService(o)
-	if _, err := l.get(r.Context()); err != nil {
+	p, err := l.get(r.Context())
+	if err == nil {
+		err = s.trySecret(r.Context(), l, p)
+	}
+	if errors.Is(err, errSecretRefused) {
+		return invalid("client_secret", "client_secret_refused")
+	}
+	if err != nil {
 		slog.Warn("the login service doesn't answer as expected", "error", err)
 		return invalid("issuer", "issuer_unreachable")
 	}
