@@ -60,9 +60,7 @@
 
 - name: Read the numbers of the users
   ansible.builtin.getent:
-    database: passwd
-    key: "{{ item }}"
-  loop: [hidvedo, hidvedo-portal]
+    database: passwd # all at once: a second call would replace the result of the first
   when: not ansible_check_mode
 
 - name: Stop if a number is another one
