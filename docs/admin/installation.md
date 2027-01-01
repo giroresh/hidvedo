@@ -1,7 +1,8 @@
 # Installation
 
 - [Requirements](#requirements)
-- [Build](#build)
+- [Download](#download)
+- [Build it yourself](#build-it-yourself)
 - [Install with Ansible](#install-with-ansible)
 - [Install step by step](#install-step-by-step)
 - [First login](#first-login)
@@ -14,7 +15,7 @@ The installation does not change your WireGuard configuration, running tunnels, 
 |---|---|
 | Operating system | Linux with systemd, on amd64 or arm64 |
 | WireGuard | The program `wg`, and `wg-quick` for new interfaces. An existing interface can be taken over |
-| Podman | Version 5 or newer, for building and for the operation in containers. The image can be built on another computer |
+| Podman | Version 5 or newer, for the operation in containers |
 | nftables | Only if the firewall is to enforce access |
 | Ansible | Version 2.15 or newer, only for the installation with Ansible |
 
@@ -28,13 +29,41 @@ The installation does not change your WireGuard configuration, running tunnels, 
 
 The images contain only the program itself (`scratch`): no shell, no package manager and no operating system libraries.
 
-## Build
+## Download
+
+```
+git clone https://github.com/giroresh/hidvedo && cd hidvedo
+deploy/download.sh          # for arm64: deploy/download.sh arm64
+```
+
+The script fetches the programs of this version into the folder `build` and compares their checksum. Podman fetches the images during the installation:
+
+| Image | Content |
+|---|---|
+| `ghcr.io/giroresh/hidvedo` | Server |
+| `ghcr.io/giroresh/hidvedo-portal` | Guest portal |
+
+Both are available for amd64 and arm64. Everything is built by [GitHub](https://github.com/giroresh/hidvedo/actions/workflows/release.yml) from the source code of the version.
+
+Keep the folder `build` until the next update, so that you can return to this version if necessary.
+
+## Build it yourself
+
+This step is optional, for example if your server cannot reach `ghcr.io`.
 
 ```
 deploy/build.sh          # for arm64: deploy/build.sh arm64
 ```
 
-The script requires only Podman and creates the programs and images in the folder `build`. Keep this folder until the next update, so that you can return to this version if necessary.
+The script requires only Podman and creates the programs and images in the folder `build`. Then use your own images:
+
+- **With Ansible:** set `hidvedo_image_archive`, and for the guest portal `hidvedo_portal_image_archive`, to the `.tar` files in `build`.
+- **Step by step:** instead of `podman pull`, load the image and give it the name from the container file:
+  ```
+  podman load -i ../build/hidvedo.tar
+  podman tag localhost/hidvedo:0.0.1 ghcr.io/giroresh/hidvedo:0.0.1
+  ```
+  For the guest portal, do the same with `hidvedo-portal`.
 
 ## Install with Ansible
 
@@ -87,7 +116,7 @@ The agent can now read WireGuard but not change anything. It starts as soon as t
 As a container:
 
 ```
-podman load -i ../build/hidvedo.tar
+podman pull ghcr.io/giroresh/hidvedo:0.0.1
 install -D -m 644 -t /etc/containers/systemd quadlet/hidvedo.{container,network}
 systemctl daemon-reload
 systemctl start hidvedo.service

@@ -20,7 +20,7 @@ hidvedo-tui https://vpn.example.com:8733
 
 The address is remembered for the next start. `hidvedo-tui -help` shows all options.
 
-[`deploy/build.sh`](../deploy/build.sh) builds the program for Linux. For other systems:
+[`deploy/download.sh`](../deploy/download.sh) fetches the program for Linux into the folder `build`. For other systems:
 
 ```
 GOOS=darwin go build ./cmd/hidvedo-tui      # also: windows, freebsd, openbsd, netbsd

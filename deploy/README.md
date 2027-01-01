@@ -4,6 +4,7 @@ This folder contains everything needed to build and install HídVédő. The [ins
 
 | Path | Content |
 |---|---|
+| `download.sh` | Fetches the finished programs of this version into `../build` |
 | `build.sh` | Builds the programs and images into `../build`, requires only Podman |
 | `ansible/` | [Ansible role](ansible/README.md), recommended for the installation |
 | `container/` | `Containerfile` for all images |

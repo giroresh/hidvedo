@@ -67,7 +67,7 @@ After a restore:
 ## Update
 
 1. Create a [backup](#backup) and keep the present folder `build`.
-2. Build the new version with `deploy/build.sh`.
+2. Get the new version: `git pull`, then `deploy/download.sh`, or `deploy/build.sh` if you [build it yourself](installation.md#build-it-yourself).
 3. Install it on all WireGuard servers, so that server and agents have the same version.
 
 **With Ansible:** run your playbook again.
@@ -77,8 +77,8 @@ After a restore:
 ```
 install -m 755 ../build/hidvedo-agent /usr/local/bin/
 install -m 644 systemd/hidvedo-agent.{service,socket} /etc/systemd/system/
-podman load -i ../build/hidvedo.tar
 install -m 644 -t /etc/containers/systemd quadlet/hidvedo.{container,network}
+podman pull $(sed -n 's/^Image=//p' quadlet/hidvedo.container)
 systemctl daemon-reload
 systemctl try-restart hidvedo-agent.service
 systemctl restart hidvedo.service
@@ -90,7 +90,7 @@ Also replace the files of the permissions you granted and of the optional compon
 
 An older version does not open a database that was already adapted by a newer one. Therefore you need the backup made before the update:
 
-1. Install the previous version from its folder `build`.
+1. Install the previous version from its folder `build`, with the files in `deploy` of that version (`git checkout` and its tag, see `git tag`).
 2. Stop the server and set the current database aside. For SQLite, move the files `hidvedo.db*` out of `/var/lib/hidvedo`. For PostgreSQL, use a new, empty database.
 3. Start the server and [restore](#restore) the backup.
 

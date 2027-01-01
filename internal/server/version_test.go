@@ -19,9 +19,9 @@ func TestVersionIsTheSameEverywhere(t *testing.T) {
 	if m := regexp.MustCompile(`(?m)^  version: (\S+)$`).FindSubmatch(api.Spec); m == nil || string(m[1]) != Version {
 		t.Errorf("the API description says %s", m)
 	}
-	image := regexp.MustCompile(`localhost/hidvedo(?:-portal)?:([\w.-]+)`)
+	image := regexp.MustCompile(`(?:localhost|ghcr\.io/giroresh)/hidvedo(?:-portal)?:([\w.-]+)`)
 	for _, f := range []string{
-		"quadlet/hidvedo.container", "quadlet/hidvedo-portal.container", "container/Containerfile",
+		"quadlet/hidvedo.container", "quadlet/hidvedo-portal.container", "../docs/admin/installation.md", "../docs/admin/configuration.md", "container/Containerfile",
 		"ansible/roles/hidvedo/defaults/main.yml", "ansible/roles/hidvedo/meta/argument_specs.yml",
 	} {
 		b, err := os.ReadFile("../../deploy/" + f)

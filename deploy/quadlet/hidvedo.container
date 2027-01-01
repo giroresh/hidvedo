@@ -13,7 +13,7 @@ After=hidvedo-agent.socket
 
 [Container]
 ContainerName=hidvedo
-Image=localhost/hidvedo:0.0.1
+Image=ghcr.io/giroresh/hidvedo:0.0.1
 Pull=missing
 
 # Fixed numbers from sysusers.d/hidvedo.conf

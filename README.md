@@ -79,7 +79,8 @@ The agent works with systemd and is therefore limited to Linux. BSD systems can 
 ## Quick start
 
 ```
-deploy/build.sh
+git clone https://github.com/giroresh/hidvedo && cd hidvedo
+deploy/download.sh          # for arm64: deploy/download.sh arm64
 ansible-playbook -i my-server, -K --check --diff deploy/ansible/example.yml    # preview, changes nothing
 ansible-playbook -i my-server, -K deploy/ansible/example.yml
 ```

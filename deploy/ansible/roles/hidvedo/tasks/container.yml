@@ -26,6 +26,25 @@
       changed_when: true
       notify: Restart the server
 
+- name: Image from the registry
+  when: hidvedo_image_archive | length == 0
+  block:
+    - name: Image, is it there already?
+      ansible.builtin.command:
+        argv: [podman, image, exists, "{{ hidvedo_image }}"]
+      register: hidvedo_image_fetched
+      changed_when: false
+      failed_when: hidvedo_image_fetched.rc > 1
+      check_mode: false
+
+    # Before the start: a slow download would otherwise run into its time limit.
+    - name: Image, fetch it
+      ansible.builtin.command:
+        argv: [podman, pull, --quiet, "{{ hidvedo_image }}"]
+      when: hidvedo_image_fetched.rc != 0
+      changed_when: true
+      notify: Restart the server
+
 - name: Container, own network
   ansible.builtin.template:
     src: hidvedo.network.j2

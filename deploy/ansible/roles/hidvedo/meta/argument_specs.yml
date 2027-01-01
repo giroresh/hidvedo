@@ -17,16 +17,18 @@ argument_specs:
         choices: [container, service, agent]
         default: container
       hidvedo_image:
-        description: Image of the server. It is fetched from its registry unless O(hidvedo_image_archive) is set.
-        default: localhost/hidvedo:0.0.1
+        description:
+          - Image of the server. It is fetched from its registry unless O(hidvedo_image_archive) is set.
+          - With O(hidvedo_image_archive) the default is C(localhost/hidvedo:0.0.1), the name that C(deploy/build.sh) gives.
+        default: ghcr.io/giroresh/hidvedo:0.0.1
       hidvedo_image_archive:
-        description: File with the image on the computer that runs Ansible, made by C(deploy/build.sh).
+        description: Only for an image you built yourself. File on the computer that runs Ansible, made by C(deploy/build.sh).
         default: ""
       hidvedo_server_binary:
         description: File with the server program, for O(hidvedo_mode=service).
         default: ""
       hidvedo_agent_binary:
-        description: File with the agent program on the computer that runs Ansible. Needed.
+        description: File with the agent program on the computer that runs Ansible, from C(deploy/download.sh) or C(deploy/build.sh). Needed.
         default: ""
       hidvedo_agent_interfaces:
         description: Interfaces the agent may look at, for example C([wg0]). They must exist. Needed, unless O(hidvedo_agent_create) names one.
@@ -198,10 +200,12 @@ argument_specs:
         elements: str
         default: []
       hidvedo_portal_image:
-        description: Image of the portal.
-        default: localhost/hidvedo-portal:0.0.1
+        description:
+          - Image of the portal. It is fetched from its registry unless O(hidvedo_portal_image_archive) is set.
+          - With O(hidvedo_portal_image_archive) the default is C(localhost/hidvedo-portal:0.0.1).
+        default: ghcr.io/giroresh/hidvedo-portal:0.0.1
       hidvedo_portal_image_archive:
-        description: File with this image, made by C(deploy/build.sh).
+        description: Only for an image you built yourself. File with it, made by C(deploy/build.sh).
         default: ""
       hidvedo_portal_binary:
         description: File with the program, for O(hidvedo_mode=service).

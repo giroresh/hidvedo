@@ -7,10 +7,12 @@ It does not change your WireGuard configuration, running tunnels, firewall, prox
 ## Use
 
 ```
-deploy/build.sh
+deploy/download.sh          # for arm64: deploy/download.sh arm64
 ansible-playbook -i my-server, -K --check --diff deploy/ansible/example.yml    # preview
 ansible-playbook -i my-server, -K deploy/ansible/example.yml                   # install
 ```
+
+The script fetches the programs of this version into the folder `build`, and the target fetches the image from `ghcr.io`. If you [built both yourself](../../docs/admin/installation.md#build-it-yourself), also set `hidvedo_image_archive`.
 
 [`example.yml`](example.yml) is a template for your own playbook. Show the code for the [first login](../../docs/admin/installation.md#first-login) with `ssh my-server sudo podman exec hidvedo /hidvedo setup-code`.
 
@@ -40,7 +42,7 @@ Requirements: Ansible 2.15 or newer. The target needs systemd and, for the opera
 | PostgreSQL | `hidvedo_database_url`, `hidvedo_database_password` |
 | OpenID Connect | `hidvedo_oidc_*` |
 | LDAP | `hidvedo_ldap_*` |
-| Guest portal for one-time links | `hidvedo_portal: true`, `hidvedo_portal_url`, `hidvedo_portal_image_archive`, and a certificate in `/etc/hidvedo/portal-tls` |
+| Guest portal for one-time links | `hidvedo_portal: true`, `hidvedo_portal_url`, and a certificate in `/etc/hidvedo/portal-tls` |
 | Operation without containers | `hidvedo_mode: service`, `hidvedo_server_binary` |
 
 **Further WireGuard servers**

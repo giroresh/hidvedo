@@ -43,6 +43,13 @@
       changed_when: true
       notify: Restart the portal
 
+    - name: Portal, fetch the image
+      ansible.builtin.command:
+        argv: [podman, pull, --quiet, "{{ hidvedo_portal_image }}"]
+      when: hidvedo_portal_image_archive | length == 0 and hidvedo_portal_there.rc != 0
+      changed_when: true
+      notify: Restart the portal
+
     - name: Portal, container
       ansible.builtin.copy:
         src: quadlet/hidvedo-portal.container
