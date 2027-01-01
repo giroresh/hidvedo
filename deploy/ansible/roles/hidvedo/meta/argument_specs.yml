@@ -19,8 +19,8 @@ argument_specs:
       hidvedo_image:
         description:
           - Image of the server. It is fetched from its registry unless O(hidvedo_image_archive) is set.
-          - With O(hidvedo_image_archive) the default is C(localhost/hidvedo:0.0.1), the name that C(deploy/build.sh) gives.
-        default: ghcr.io/giroresh/hidvedo:0.0.1
+          - With O(hidvedo_image_archive) the default is C(localhost/hidvedo:0.0.2), the name that C(deploy/build.sh) gives.
+        default: ghcr.io/giroresh/hidvedo:0.0.2
       hidvedo_image_archive:
         description: Only for an image you built yourself. File on the computer that runs Ansible, made by C(deploy/build.sh).
         default: ""
@@ -202,8 +202,8 @@ argument_specs:
       hidvedo_portal_image:
         description:
           - Image of the portal. It is fetched from its registry unless O(hidvedo_portal_image_archive) is set.
-          - With O(hidvedo_portal_image_archive) the default is C(localhost/hidvedo-portal:0.0.1).
-        default: ghcr.io/giroresh/hidvedo-portal:0.0.1
+          - With O(hidvedo_portal_image_archive) the default is C(localhost/hidvedo-portal:0.0.2).
+        default: ghcr.io/giroresh/hidvedo-portal:0.0.2
       hidvedo_portal_image_archive:
         description: Only for an image you built yourself. File with it, made by C(deploy/build.sh).
         default: ""

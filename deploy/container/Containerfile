@@ -1,7 +1,7 @@
 # Images for the server and for the guest portal.
 #
-#   podman build -f deploy/container/Containerfile --target server -t localhost/hidvedo:0.0.1 .
-#   podman build -f deploy/container/Containerfile --target portal -t localhost/hidvedo-portal:0.0.1 .
+#   podman build -f deploy/container/Containerfile --target server -t localhost/hidvedo:0.0.2 .
+#   podman build -f deploy/container/Containerfile --target portal -t localhost/hidvedo-portal:0.0.2 .
 #
 # Alpine is only used for building. The final images are empty ("scratch")
 # except for our program: no shell, no package manager, nothing to update

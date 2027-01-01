@@ -61,7 +61,7 @@ The script requires only Podman and creates the programs and images in the folde
 - **Step by step:** instead of `podman pull`, load the image and give it the name from the container file:
   ```
   podman load -i ../build/hidvedo.tar
-  podman tag localhost/hidvedo:0.0.1 ghcr.io/giroresh/hidvedo:0.0.1
+  podman tag localhost/hidvedo:0.0.2 ghcr.io/giroresh/hidvedo:0.0.2
   ```
   For the guest portal, do the same with `hidvedo-portal`.
 
@@ -116,7 +116,7 @@ The agent can now read WireGuard but not change anything. It starts as soon as t
 As a container:
 
 ```
-podman pull ghcr.io/giroresh/hidvedo:0.0.1
+podman pull ghcr.io/giroresh/hidvedo:0.0.2
 install -D -m 644 -t /etc/containers/systemd quadlet/hidvedo.{container,network}
 systemctl daemon-reload
 systemctl start hidvedo.service

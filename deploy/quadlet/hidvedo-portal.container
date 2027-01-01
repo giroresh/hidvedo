@@ -13,7 +13,7 @@ After=hidvedo-portal.socket
 
 [Container]
 ContainerName=hidvedo-portal
-Image=ghcr.io/giroresh/hidvedo-portal:0.0.1
+Image=ghcr.io/giroresh/hidvedo-portal:0.0.2
 Pull=missing
 
 User=734

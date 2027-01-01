@@ -20,7 +20,7 @@ import (
 )
 
 // Version of this program.
-const Version = "0.0.1"
+const Version = "0.0.2"
 
 type networkIO struct {
 	ID     string `json:"id"`

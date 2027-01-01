@@ -27,7 +27,7 @@ import (
 )
 
 // Version of the answers. It changes if a field gets another meaning.
-const Version = "0.0.1"
+const Version = "0.0.2"
 
 var validName = regexp.MustCompile(`^[A-Za-z0-9_=+.-]{1,15}$`)
 

@@ -1,7 +1,7 @@
 openapi: 3.2.1
 info:
   title: HídVédő API
-  version: 0.0.1
+  version: 0.0.2
   license: {name: MPL-2.0, identifier: MPL-2.0}
   description: |
     Manage plain WireGuard: devices, access, profiles and sharing.

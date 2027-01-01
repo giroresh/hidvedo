@@ -6,7 +6,7 @@ hidvedo_mode: container
 
 # ---- programs
 # An image from a file is one you built yourself, and deploy/build.sh calls it localhost/...
-hidvedo_image: "{{ 'localhost/hidvedo:0.0.1' if hidvedo_image_archive else 'ghcr.io/giroresh/hidvedo:0.0.1' }}"
+hidvedo_image: "{{ 'localhost/hidvedo:0.0.2' if hidvedo_image_archive else 'ghcr.io/giroresh/hidvedo:0.0.2' }}"
 hidvedo_image_archive: ""
 hidvedo_server_binary: ""
 hidvedo_agent_binary: ""
@@ -70,7 +70,7 @@ hidvedo_portal: false
 hidvedo_portal_url: ""
 hidvedo_portal_listen: "8443"
 hidvedo_portal_trusted_proxies: []
-hidvedo_portal_image: "{{ 'localhost/hidvedo-portal:0.0.1' if hidvedo_portal_image_archive else 'ghcr.io/giroresh/hidvedo-portal:0.0.1' }}"
+hidvedo_portal_image: "{{ 'localhost/hidvedo-portal:0.0.2' if hidvedo_portal_image_archive else 'ghcr.io/giroresh/hidvedo-portal:0.0.2' }}"
 hidvedo_portal_image_archive: ""
 hidvedo_portal_binary: ""
 

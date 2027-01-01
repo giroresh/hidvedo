@@ -275,7 +275,7 @@ The guest portal lets people outside your network open one-time links. It does n
    ```
 3. Install and start the portal:
    ```
-   podman pull ghcr.io/giroresh/hidvedo-portal:0.0.1
+   podman pull ghcr.io/giroresh/hidvedo-portal:0.0.2
    install -m 644 systemd/hidvedo-portal.socket /etc/systemd/system/
    install -m 644 quadlet/hidvedo-portal.container /etc/containers/systemd/
    systemctl daemon-reload
