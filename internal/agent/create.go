@@ -85,8 +85,9 @@ func (a *Agent) CreateInterface(ctx context.Context, name string, c NewInterface
 	}
 	for _, s := range c.Addresses {
 		// Otherwise the server could reach around the limit with an interface of its own.
-		if r := netip.MustParsePrefix(s).Masked().String(); !a.limits.Allow("", []string{r}) {
-			return "", refuse(http.StatusForbidden, "range_outside_limits", "range", r)
+		// A network that may be behind a device isn't meant for this.
+		if r := netip.MustParsePrefix(s).Masked(); len(a.limits.Ranges) > 0 && !within(r, prefixes(a.limits.Ranges)) {
+			return "", refuse(http.StatusForbidden, "range_outside_limits", "range", r.String())
 		}
 	}
 	if !a.portFree(c.ListenPort) {

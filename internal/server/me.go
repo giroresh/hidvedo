@@ -13,6 +13,7 @@ import (
 
 	"hidvedo/internal/crypt"
 	"hidvedo/internal/ids"
+	"hidvedo/internal/password"
 	"hidvedo/internal/store"
 )
 
@@ -110,6 +111,59 @@ func (s *Server) fresh(q *request) error {
 	return nil
 }
 
+// enrolledMeanwhile: this login only knew the password, but the account has a
+// second factor by now. It has to be shown, like at every other login.
+var enrolledMeanwhile = problem{Status: http.StatusForbidden, Code: "login_again_needed"}
+
+// changePassword is for people with a password here. All their other sessions end.
+func (s *Server) changePassword(w http.ResponseWriter, r *http.Request, q *request) error {
+	var in struct {
+		Current string `json:"current_password"`
+		New     string `json:"new_password"`
+	}
+	if err := read(r, &in); err != nil {
+		return err
+	}
+	u, err := s.me(r, q)
+	if err != nil {
+		return err
+	}
+	if !slices.Contains(u.Sources, "local") {
+		return problem{Status: http.StatusConflict, Code: "password_elsewhere"}
+	}
+	if !password.Acceptable(in.New) {
+		return badPassword("new_password", in.New)
+	}
+	key := "name:" + store.LoginName(u.Name)
+	if err := s.attempt(q, key); err != nil {
+		return err
+	}
+	_, old, err := s.Store.LocalUser(r.Context(), s.Tenant.ID, u.Name)
+	if err != nil {
+		return err
+	}
+	ok, err := password.Check(r.Context(), in.Current, old)
+	if err != nil {
+		return err
+	}
+	if !ok {
+		return invalid("current_password", "password_wrong")
+	}
+	s.succeeded(q, key)
+	hash, err := password.Hash(r.Context(), in.New)
+	if err != nil {
+		return err
+	}
+	if err := s.Store.SetPassword(r.Context(), s.Tenant.ID, u.ID, old, hash, q.token, by(u, q, "password.changed", u.ID)); err != nil {
+		if errors.Is(err, store.ErrNotFound) {
+			return problem{Status: http.StatusConflict, Code: "changed_meanwhile"}
+		}
+		return err
+	}
+	w.WriteHeader(http.StatusNoContent)
+	return nil
+}
+
 func (s *Server) addFactor(w http.ResponseWriter, r *http.Request, q *request) error {
 	var in struct {
 		Type string `json:"type"`
@@ -133,6 +187,15 @@ func (s *Server) addFactor(w http.ResponseWriter, r *http.Request, q *request) e
 	u, err := s.me(r, q)
 	if err != nil {
 		return err
+	}
+	if q.session.Level == store.LevelEnrol {
+		fs, err := s.Store.Factors(r.Context(), s.Tenant.ID, u.ID)
+		if err != nil {
+			return err
+		}
+		if slices.ContainsFunc(fs, func(f store.Factor) bool { return f.Confirmed }) {
+			return enrolledMeanwhile
+		}
 	}
 	if in.Type == "webauthn" {
 		return s.addKey(w, r, u, strings.TrimSpace(in.Name))
@@ -202,7 +265,14 @@ func (s *Server) confirmFactor(w http.ResponseWriter, r *http.Request, q *reques
 		return codeWrong
 	}
 	s.succeeded(q, key)
-	err = s.Store.ConfirmFactor(r.Context(), s.Tenant.ID, u.ID, fs[i].ID, secret, step, by(u, q, "second_factor.added", fs[i].ID))
+	first := ""
+	if q.session.Level == store.LevelEnrol {
+		first = q.token
+	}
+	err = s.Store.ConfirmFactor(r.Context(), s.Tenant.ID, u.ID, fs[i].ID, secret, step, first, by(u, q, "second_factor.added", fs[i].ID))
+	if errors.Is(err, store.ErrConflict) {
+		return enrolledMeanwhile
+	}
 	if errors.Is(err, store.ErrNotFound) {
 		return problem{Status: http.StatusNotFound, Code: "not_found"}
 	}

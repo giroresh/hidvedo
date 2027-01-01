@@ -5,11 +5,13 @@ package agent
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"log/slog"
+	"maps"
 	"net/http"
 	"net/netip"
 	"os"
@@ -42,6 +44,8 @@ const (
 	guestFile  = "guests.json"
 	maxGuests  = 1000
 	maxTargets = 1000
+
+	versionChain = "version_"
 )
 
 // AllowGuests gives the permission to restrict guests. dir keeps the rules, so that
@@ -87,13 +91,11 @@ func (a *Agent) SetGuests(ctx context.Context, name string, list []Guest) error 
 	if err != nil {
 		return err
 	}
-	if reflect.DeepEqual(append([]Guest{}, all[name]...), list) && (len(list) == 0 || a.guestRulesThere(ctx)) {
+	if reflect.DeepEqual(append([]Guest{}, all[name]...), list) && (len(list) == 0 || a.guestRulesThere(ctx, all)) {
 		return nil
 	}
-	before := all[name]
 	all[name] = list
-	if err := a.runNFT(ctx, guestRules(all, a.Names())); err != nil {
-		all[name] = before
+	if err := a.runNFT(ctx, guestRules(all)); err != nil {
 		return err
 	}
 	b, err := json.Marshal(all)
@@ -118,11 +120,20 @@ func (a *Agent) ApplyGuests(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	return a.runNFT(ctx, guestRules(all, a.Names()))
+	return a.runNFT(ctx, guestRules(all))
 }
 
-func (a *Agent) guestRulesThere(ctx context.Context) bool {
-	return a.runNFT(ctx, "list chain inet "+guestTable+" from_guests\n") == nil
+// guestRulesThere looks for exactly these rules, not just for any.
+func (a *Agent) guestRulesThere(ctx context.Context, all map[string][]Guest) bool {
+	return a.runNFT(ctx, "list chain inet "+guestTable+" "+guestVersion(guestRules(all))+"\n") == nil
+}
+
+// guestVersion is the name of an empty chain that says which rules are loaded.
+func guestVersion(rules string) string {
+	if i := strings.Index(rules, versionChain); i >= 0 {
+		return strings.Fields(rules[i:])[0]
+	}
+	return versionChain + "none"
 }
 
 // restricted returns the addresses of all guests whose rules are in force.
@@ -134,7 +145,7 @@ func (a *Agent) restricted(ctx context.Context, name string) []string {
 	a.lock.Lock()
 	defer a.lock.Unlock()
 	all, err := a.loadGuests()
-	if err != nil || len(all[name]) == 0 || !a.guestRulesThere(ctx) {
+	if err != nil || len(all[name]) == 0 || !a.guestRulesThere(ctx, all) {
 		return out
 	}
 	for _, g := range all[name] {
@@ -204,7 +215,11 @@ func (a *Agent) checkGuests(name string, list []Guest) ([]Guest, error) {
 // guestRules writes our own table. It can only block: what passes here still goes
 // through the firewall of the host. The place is before addresses are translated, so
 // that a service in a container is known by the address that people use.
-func guestRules(all map[string][]Guest, names []string) string {
+//
+// The rules are for every interface in the list, not only for those we look after at
+// the moment: this also runs at the start of the computer, with fewer permissions.
+// Whoever lost a restriction this way would be free without anybody noticing.
+func guestRules(all map[string][]Guest) string {
 	var b, jumps strings.Builder
 	// Everything in one step, there is never a moment without rules.
 	fmt.Fprintf(&b, "add table inet %s\ndelete table inet %s\n", guestTable, guestTable)
@@ -216,10 +231,16 @@ func guestRules(all map[string][]Guest, names []string) string {
 	}
 	n := 0
 	var chains strings.Builder
-	for _, name := range names {
+	for _, name := range slices.Sorted(maps.Keys(all)) {
+		if !validName.MatchString(name) {
+			continue
+		}
 		for _, g := range all[name] {
 			n++
-			fmt.Fprintf(&chains, "\tchain guest_%d {\n\t\tct state established,related accept\n", n)
+			// Answers are fine, and messages about errors. But what a guest sends on a
+			// connection of its own is checked each time: if access is taken away, open
+			// connections end too.
+			fmt.Fprintf(&chains, "\tchain guest_%d {\n\t\tct state established ct direction reply accept\n\t\tct state related meta l4proto { icmp, ipv6-icmp } accept\n", n)
 			for _, t := range g.Allow {
 				to := fam(t.To) + " daddr " + t.To
 				if t.Port > 0 {
@@ -239,6 +260,8 @@ func guestRules(all map[string][]Guest, names []string) string {
 	if n == 0 {
 		return b.String()
 	}
+	sum := sha256.Sum256([]byte(chains.String() + jumps.String()))
+	fmt.Fprintf(&chains, "\tchain %s%x {\n\t}\n", versionChain, sum[:8])
 	fmt.Fprintf(&b, "table inet %s {\n%s\tchain from_guests {\n\t\ttype filter hook prerouting priority mangle; policy accept;\n%s\t}\n}\n", guestTable, chains.String(), jumps.String())
 	return b.String()
 }

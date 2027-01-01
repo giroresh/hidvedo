@@ -31,28 +31,61 @@
   changed_when: hidvedo_network.stdout | length > 0
   when: not ansible_check_mode
 
+- name: Look for units that start new interfaces
+  ansible.builtin.find:
+    paths: /etc/systemd/system/multi-user.target.wants
+    patterns: "hidvedo-agent-start@*.path"
+    file_type: link
+  register: hidvedo_starts
+
+- name: Stop them
+  ansible.builtin.systemd_service:
+    name: "{{ item.path | basename }}"
+    enabled: false
+    state: stopped
+  loop: "{{ hidvedo_starts.files }}"
+  loop_control:
+    label: "{{ item.path | basename }}"
+
+# The certificate of the portal stays, it is yours.
+- name: Look for settings
+  ansible.builtin.find:
+    paths: /etc/hidvedo
+    file_type: any
+    hidden: true
+    excludes: portal-tls
+  register: hidvedo_settings
+
+- name: Is there a certificate of the portal?
+  ansible.builtin.find:
+    paths: /etc/hidvedo/portal-tls
+    file_type: any
+    hidden: true
+  register: hidvedo_certificate
+
 - name: Remove the programs and their settings
   ansible.builtin.file:
     path: "{{ item }}"
     state: absent
-  loop:
-    - /etc/systemd/system/sockets.target.wants/hidvedo-agent.socket
-    - /etc/systemd/system/multi-user.target.wants/hidvedo.service
-    - /etc/systemd/system/hidvedo-agent.service.d
-    - /etc/systemd/system/hidvedo-agent.service
-    - /etc/systemd/system/hidvedo-agent.socket
-    - /etc/systemd/system/hidvedo-agent-start@.path
-    - /etc/systemd/system/hidvedo-agent-start@.service
-    - /etc/systemd/system/hidvedo.service.d
-    - /etc/systemd/system/hidvedo.service
-    - /etc/containers/systemd/hidvedo.container.d
-    - /etc/containers/systemd/hidvedo.container
-    - /etc/containers/systemd/hidvedo.network
-    - /etc/tmpfiles.d/hidvedo.conf
-    - /etc/hidvedo
-    - /usr/local/bin/hidvedo
-    - /usr/local/bin/hidvedo-agent
+  loop: "{{ hidvedo_remove + hidvedo_settings.files | map(attribute='path') + ([] if hidvedo_certificate.files else ['/etc/hidvedo']) }}"
   notify: Reload systemd
+  vars:
+    hidvedo_remove:
+      - /etc/systemd/system/sockets.target.wants/hidvedo-agent.socket
+      - /etc/systemd/system/multi-user.target.wants/hidvedo.service
+      - /etc/systemd/system/hidvedo-agent.service.d
+      - /etc/systemd/system/hidvedo-agent.service
+      - /etc/systemd/system/hidvedo-agent.socket
+      - /etc/systemd/system/hidvedo-agent-start@.path
+      - /etc/systemd/system/hidvedo-agent-start@.service
+      - /etc/systemd/system/hidvedo.service.d
+      - /etc/systemd/system/hidvedo.service
+      - /etc/containers/systemd/hidvedo.container.d
+      - /etc/containers/systemd/hidvedo.container
+      - /etc/containers/systemd/hidvedo.network
+      - /etc/tmpfiles.d/hidvedo.conf
+      - /usr/local/bin/hidvedo
+      - /usr/local/bin/hidvedo-agent
 
 # The agent's folder has old versions of the WireGuard files. It always stays.
 - name: Remove database and master key

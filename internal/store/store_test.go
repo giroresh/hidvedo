@@ -160,10 +160,10 @@ func TestFactors(t *testing.T) {
 	if err := s.UseStep(ctx, tn, "f2", 5); !errors.Is(err, ErrNotFound) {
 		t.Error("an unconfirmed factor was used")
 	}
-	if err := s.ConfirmFactor(ctx, tn, "u1", "f2", "new", 10, change); err != nil {
+	if err := s.ConfirmFactor(ctx, tn, "u1", "f2", "new", 10, "", change); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.ConfirmFactor(ctx, tn, "u1", "f2", "new", 11, change); !errors.Is(err, ErrNotFound) {
+	if err := s.ConfirmFactor(ctx, tn, "u1", "f2", "new", 11, "", change); !errors.Is(err, ErrNotFound) {
 		t.Error("confirmed twice")
 	}
 	for step, want := range map[int64]error{10: ErrNotFound, 9: ErrNotFound, 11: nil} {
@@ -181,7 +181,7 @@ func TestFactors(t *testing.T) {
 	if err := s.DeleteFactor(ctx, tn, "u1", "f2", change); !errors.Is(err, ErrConflict) {
 		t.Errorf("an unconfirmed factor counted: %v", err)
 	}
-	if err := s.ConfirmFactor(ctx, tn, "u1", "f3", "new", 1, change); err != nil {
+	if err := s.ConfirmFactor(ctx, tn, "u1", "f3", "new", 1, "", change); err != nil {
 		t.Fatal(err)
 	}
 	if err := s.DeleteFactor(ctx, tn, "u1", "f2", change); err != nil {
@@ -261,7 +261,7 @@ func TestChangeLog(t *testing.T) {
 	if err := s.AddFactor(t.Context(), tn, Factor{ID: "f", UserID: "u1", Type: "totp", Name: "f", Secret: "S"}); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.ConfirmFactor(t.Context(), tn, "u1", "f", "new", 1, bad); err == nil {
+	if err := s.ConfirmFactor(t.Context(), tn, "u1", "f", "new", 1, "", bad); err == nil {
 		t.Error("wrong entry accepted")
 	}
 	if fs, _ := s.Factors(t.Context(), tn, "u1"); fs[0].Confirmed {

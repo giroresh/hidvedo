@@ -12,6 +12,7 @@ import (
 	"net/netip"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -26,6 +27,7 @@ type fakeIface struct {
 	port    int
 	calls   []string
 	fail    string // a call with this text fails
+	addrs   []string
 }
 
 func ifaceAgent(t *testing.T) (*Agent, *fakeIface, func() string) {
@@ -35,7 +37,7 @@ func ifaceAgent(t *testing.T) (*Agent, *fakeIface, func() string) {
 		t.Fatal(err)
 	}
 	a := testAgent(t, "[Interface]\nPrivateKey = "+private+"\nAddress = 10.0.0.1/24, fd00::1/64\nListenPort = 51820\n\n[Peer]\nPublicKey = "+key('a')+"\nAllowedIPs = 10.0.0.2/32\n", nil, nil)
-	f := &fakeIface{private: private, port: 51820}
+	f := &fakeIface{private: private, port: 51820, addrs: []string{"10.0.0.1/24", "fd00::1/64"}}
 	do := func(args []string) error {
 		c := strings.Join(args, " ")
 		f.calls = append(f.calls, c)
@@ -62,7 +64,26 @@ func ifaceAgent(t *testing.T) (*Agent, *fakeIface, func() string) {
 		}
 		return nil, nil
 	}
-	a.runIP = func(_ context.Context, args ...string) error { return do(args) }
+	a.runIP = func(ctx context.Context, args ...string) error {
+		if err := errors.Join(ctx.Err(), do(args)); err != nil {
+			return err
+		}
+		switch x := args[2]; args[1] {
+		case "replace":
+			if !slices.Contains(f.addrs, x) {
+				f.addrs = append(f.addrs, x)
+			}
+		case "del": // Linux also takes the others of the same range, if it was the first
+			first := slices.IndexFunc(f.addrs, func(y string) bool { return sameRange(x, y) })
+			if first >= 0 && f.addrs[first] == x {
+				f.addrs = slices.DeleteFunc(f.addrs, func(y string) bool { return sameRange(x, y) })
+			} else {
+				f.addrs = slices.DeleteFunc(f.addrs, func(y string) bool { return x == y })
+			}
+		}
+		return nil
+	}
+	a.ownAddresses = func(string) ([]string, error) { return f.addrs, nil }
 	a.otherAddresses = func(string) ([]netip.Prefix, error) {
 		return []netip.Prefix{netip.MustParsePrefix("192.168.1.5/24")}, nil
 	}
@@ -132,6 +153,7 @@ func TestChangeInterfaceRefuses(t *testing.T) {
 	}{
 		{[]string{"10.0.0.1/32"}, "address_invalid"}, {[]string{"10.0.0.0/24"}, "address_invalid"}, {[]string{"x"}, "address_invalid"}, {[]string{"0.0.0.1/0"}, "address_invalid"}, {[]string{"127.0.0.1/8"}, "address_invalid"},
 		{[]string{"10.0.0.1/24", "10.0.0.3/16"}, "range_overlaps"}, {[]string{"192.168.0.1/16", "10.0.0.1/24"}, "range_overlaps"},
+		{[]string{"10.0.0.1/24", "8.0.0.1/8"}, "range_not_private"}, {[]string{"2001:db8::1/64"}, "range_not_private"}, {[]string{"172.0.0.1/8"}, "range_not_private"},
 		{[]string{"10.9.0.1/24"}, "range_in_use"}, {[]string{"10.0.0.2/24"}, "address_in_use"},
 	} {
 		try(InterfaceChange{Addresses: c.addr}, c.code)
@@ -165,6 +187,63 @@ func TestChangeInterfaceRefuses(t *testing.T) {
 	try(InterfaceChange{ListenPort: 1}, "interface_change_not_permitted")
 	if p, err := otherAddresses("nothing"); err != nil || len(p) == 0 {
 		t.Error("at least lo has an address", p, err)
+	}
+}
+
+func TestMoveInsideTheRange(t *testing.T) {
+	a, f, file := ifaceAgent(t)
+	move := func(l ...string) error {
+		_, err := a.ChangeInterface(t.Context(), "wg0", InterfaceChange{FileHash: wgconf.Parse([]byte(file())).Hash, Addresses: l})
+		return err
+	}
+	// The same addresses in another way of writing: nothing may happen to them.
+	if err := move("10.0.0.1/24", "FD00:0::1/64"); err != nil || len(f.calls) != 0 {
+		t.Error(err, f.calls)
+	}
+	if err := move("10.0.0.9/24", "fd00::1/64"); err != nil || !sameSet(f.addrs, []string{"10.0.0.9/24", "fd00::1/64"}) {
+		t.Error(err, f.addrs)
+	}
+	before := file()
+	f.fail = "del 10.0.0.9/24"
+	wantCode(t, move("10.0.0.7/24", "fd00::1/64"), "change_undone")
+	f.fail = "replace 10.0.0.7/24" // it was never there, so taking it away fails too
+	wantCode(t, move("10.0.0.7/24", "fd00::1/64"), "change_undone")
+	if file() != before || !sameSet(f.addrs, []string{"10.0.0.9/24", "fd00::1/64"}) {
+		t.Error("not as before", f.addrs)
+	}
+}
+
+func TestUndoInsideTheRange(t *testing.T) {
+	a, f, file := ifaceAgent(t)
+	f.fail = "private-key /dev/stdin"
+	_, err := a.ChangeInterface(t.Context(), "wg0", InterfaceChange{FileHash: wgconf.Parse([]byte(file())).Hash, Addresses: []string{"10.0.0.9/24"}, ReplaceKey: true})
+	wantCode(t, err, "change_undone")
+	if !sameSet(f.addrs, []string{"10.0.0.1/24", "fd00::1/64"}) {
+		t.Error(f.addrs)
+	}
+	run := a.runIP
+	a.runIP = func(ctx context.Context, args ...string) error {
+		if strings.Contains(strings.Join(args, " "), "replace 10.0.0.1/24") {
+			return errors.New("broken")
+		}
+		return run(ctx, args...)
+	}
+	_, err = a.ChangeInterface(t.Context(), "wg0", InterfaceChange{FileHash: wgconf.Parse([]byte(file())).Hash, Addresses: []string{"10.0.0.9/24"}, ReplaceKey: true})
+	wantCode(t, err, "undo_failed")
+}
+
+// Public addresses only if the host says so, or if they were there before.
+func TestPublicRanges(t *testing.T) {
+	a, _, _ := ifaceAgent(t)
+	p := netip.MustParsePrefix("2001:db8:1::1/64")
+	if a.ownRange(p, nil) || !a.ownRange(p, []netip.Prefix{p}) {
+		t.Error("public range")
+	}
+	if err := a.Limit("2001:db8:1::/48", "", ""); err != nil {
+		t.Fatal(err)
+	}
+	if !a.ownRange(p, nil) || a.ownRange(netip.MustParsePrefix("2001:db8::1/32"), nil) {
+		t.Error("the range of the host doesn't count")
 	}
 }
 

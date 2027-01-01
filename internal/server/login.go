@@ -30,10 +30,14 @@ type loginStep struct {
 }
 
 // attempt stops people who try too often. Without a name, only the address counts.
+// Who has to wait isn't counted further: otherwise one visitor could lock the
+// account of somebody else.
 func (s *Server) attempt(q *request, name string) error {
 	wait := s.perAddr.Begin(addrKey(q.addr))
-	if name != "" {
-		wait = max(wait, s.perName.Begin(name))
+	if name != "" && wait == 0 {
+		if wait = s.perName.Begin(nameAt(q, name)); wait == 0 {
+			wait = s.perNameAll.Begin(name)
+		}
 	}
 	if wait > 0 {
 		return problem{Status: http.StatusTooManyRequests, Code: "too_many_attempts", Params: map[string]any{"seconds": int(wait/time.Second) + 1}}
@@ -43,8 +47,15 @@ func (s *Server) attempt(q *request, name string) error {
 
 func (s *Server) succeeded(q *request, name string) {
 	s.perAddr.Success(addrKey(q.addr))
-	s.perName.Success(name)
+	s.forgetName(q, name)
 }
+
+func (s *Server) forgetName(q *request, name string) {
+	s.perName.Success(nameAt(q, name))
+	s.perNameAll.Success(name)
+}
+
+func nameAt(q *request, name string) string { return addrKey(q.addr) + " " + name }
 
 func by(u store.User, q *request, action, record string) store.Change {
 	who := "user"
@@ -78,6 +89,15 @@ func (s *Server) getSetup(w http.ResponseWriter, r *http.Request, _ *request) er
 		}
 	}
 	return reply(w, r, http.StatusOK, out)
+}
+
+// badPassword says what is wrong with a new password. It only looks at what was
+// typed, so it tells nothing about an existing one.
+func badPassword(field, pw string) problem {
+	if len(pw) > password.MaxLength {
+		return invalid(field, "too_long")
+	}
+	return invalid(field, "too_short")
 }
 
 func checkName(field, name string) error {
@@ -116,10 +136,7 @@ func (s *Server) createFirstAdmin(w http.ResponseWriter, r *http.Request, q *req
 		return err
 	}
 	if !password.Acceptable(in.Password) {
-		if len(in.Password) > password.MaxLength {
-			return invalid("password", "too_long")
-		}
-		return invalid("password", "too_short")
+		return badPassword("password", in.Password)
 	}
 	hash, err := password.Hash(r.Context(), in.Password)
 	if err != nil {
@@ -277,7 +294,7 @@ func (s *Server) loginSecondFactor(w http.ResponseWriter, r *http.Request, q *re
 	done := func() error {
 		s.succeeded(q, key)
 		if slices.Contains(u.Sources, "local") { // others could have the name of somebody else
-			s.perName.Success("name:" + store.LoginName(u.Name))
+			s.forgetName(q, "name:"+store.LoginName(u.Name))
 		}
 		if err := s.upgrade(w, r, q, by(u, q, "login.ok", u.ID)); err != nil {
 			return err

@@ -215,6 +215,9 @@ func (a *App) Update(m tea.Msg) (tea.Model, tea.Cmd) {
 		}
 	case tea.KeyPressMsg:
 		if m.String() == "ctrl+c" {
+			if h, yes := a.top().screen.(*handover); yes && h.unsaved() {
+				return a, a.open(&sure{a: a, what: a.T("done"), of: h.p.Name, why: a.T("once"), do: a.quit})
+			}
 			return a, a.quit()
 		}
 		if a.acting {

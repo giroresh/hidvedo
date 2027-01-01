@@ -55,11 +55,12 @@ type Config struct {
 // Server answers requests.
 type Server struct {
 	Config
-	now       func() time.Time
-	perAddr   *limit.Limiter
-	perName   *limit.Limiter
-	setupLock chan struct{}
-	webAuthn  *webauthn.WebAuthn // nil: not possible at this address
+	now        func() time.Time
+	perAddr    *limit.Limiter
+	perName    *limit.Limiter // name at one address
+	perNameAll *limit.Limiter // name from anywhere
+	setupLock  chan struct{}
+	webAuthn   *webauthn.WebAuthn // nil: not possible at this address
 
 	service    atomic.Pointer[loginService]     // nil: none
 	ldap       atomic.Pointer[directory.Config] // nil: none
@@ -97,7 +98,7 @@ type Agents interface {
 
 // New makes a server.
 func New(c Config) *Server {
-	s := &Server{Config: c, now: time.Now, perAddr: limit.New(20), perName: limit.New(6), setupLock: make(chan struct{}, 1), changeLock: make(chan struct{}, 1), webAuthn: newWebAuthn(c.PublicURL), lives: map[string]*lastState{}}
+	s := &Server{Config: c, now: time.Now, perAddr: limit.New(20), perName: limit.New(6), perNameAll: limit.NewWide(50), setupLock: make(chan struct{}, 1), changeLock: make(chan struct{}, 1), webAuthn: newWebAuthn(c.PublicURL), lives: map[string]*lastState{}}
 	s.brand.Store(&Brand{})
 	s.secrets.Store(&secretStore{storeSettings: storeSettings{Mode: modeDatabase}})
 	if s.TickNow == nil {
@@ -130,7 +131,8 @@ type request struct {
 	user    store.User // only with a complete login
 	token   string
 	addr    string
-	program bool // an API token; user is then only a name with the rights of an admin
+	program bool     // an API token; user is then only a name with the rights of an admin
+	scopes  []string // of the token
 }
 
 type route struct {
@@ -153,6 +155,7 @@ func (s *Server) routes() []route {
 		{"POST /auth/logout", halfLogin, s.logout},
 		{"GET /me", loggedIn, s.getMe},
 		{"PATCH /me", loggedIn, s.updateMe},
+		{"PUT /me/password", loggedIn, s.changePassword},
 		{"GET /me/second-factors", loggedIn, s.listFactors},
 		{"POST /me/second-factors", mayEnrol, s.addFactor},
 		{"POST /me/second-factors/{factor_id}", mayEnrol, s.confirmFactor},
@@ -424,6 +427,8 @@ var details = map[string]string{
 	"already_set_up":                 "The first admin already exists. Log in.",
 	"login_again_needed":             "Sign in once more to confirm this. It counts for 15 minutes; the age of the account doesn't matter.",
 	"owner_locked":                   "The account of the owner is locked. Unlock it, or give the device to someone else.",
+	"password_wrong":                 "This isn't your current password.",
+	"password_elsewhere":             "Your password isn't kept here. Change it in the login service or in LDAP.",
 	"last_second_factor":             "You must keep at least one second factor.",
 	"second_factor_type_unavailable": "Passkeys and hardware keys need HTTPS and a DNS name. The setting HIDVEDO_PUBLIC_URL names it.",
 	"token_invalid":                  "This API token doesn't exist, was withdrawn or has expired.",
@@ -480,6 +485,9 @@ var details = map[string]string{
 	"debug_not_possible":             "This system doesn't allow detailed messages of WireGuard.",
 	"limited_on_host":                "The settings of the agent don't allow touching this device or address. Only an admin of the host can change that.",
 	"change_undone":                  "WireGuard didn't take the change. The old state is back.",
+	"undo_failed":                    "WireGuard didn't take the change, and going back didn't work completely either. Look at the interface on the server.",
+	"range_not_private":              "Only private ranges are possible here, such as 10.0.0.0/24 or fd00::/64. The host can allow others with HIDVEDO_AGENT_RANGE.",
+	"peer_twice":                     "This device is in the configuration file more than once. Remove the extra entry on the server first.",
 	"change_failed":                  "The agent couldn't do the change. Its log says more.",
 	"file_changed":                   "Someone changed the file in the meantime. Try again.",
 	"file_is_link":                   "The file is only a link. Another tool looks after it, so we don't change it.",

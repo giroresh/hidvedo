@@ -58,17 +58,21 @@
   when: hidvedo_users is changed or hidvedo_folders is changed
   changed_when: true
 
-- name: Read the number of the user
+- name: Read the numbers of the users
   ansible.builtin.getent:
     database: passwd
-    key: hidvedo
+    key: "{{ item }}"
+  loop: [hidvedo, hidvedo-portal]
   when: not ansible_check_mode
 
-- name: Stop if the number is another one
+- name: Stop if a number is another one
   ansible.builtin.assert:
-    that: ansible_facts.getent_passwd.hidvedo[1] == '733'
-    fail_msg: The user hidvedo exists with another number than 733. The container needs 733.
+    that: ansible_facts.getent_passwd[item.key][1] == item.value
+    fail_msg: "The user {{ item.key }} exists with another number than {{ item.value }}. The container needs this one."
     quiet: true
+  loop: "{{ {'hidvedo': '733', 'hidvedo-portal': '734'} | dict2items }}"
+  loop_control:
+    label: "{{ item.key }}"
   when: not ansible_check_mode and hidvedo_mode == 'container'
 
 # ---- agent

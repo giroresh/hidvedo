@@ -71,8 +71,17 @@ func TestCreateInterface(t *testing.T) {
 			t.Errorf("%s: %v instead of %s", x.name, err, x.code)
 		}
 	}
+	// A network that may be behind a device isn't a range for an interface.
+	if err := a.Limit("10.1.0.0/16", "", "192.168.50.0/24"); err != nil {
+		t.Fatal(err)
+	}
+	_, err := a.CreateInterface(t.Context(), "wg1", NewInterface{51821, []string{"192.168.50.1/24"}})
+	wantCode(t, err, "range_outside_limits")
+	a.limits = Limits{}
+	_, err = a.CreateInterface(t.Context(), "wg1", NewInterface{51821, []string{"8.0.0.1/8"}})
+	wantCode(t, err, "range_not_private")
 	*broken = true
-	_, err := a.CreateInterface(t.Context(), "wg1", good)
+	_, err = a.CreateInterface(t.Context(), "wg1", good)
 	var no refusal
 	if !errors.As(err, &no) || no.Code != "start_failed" || len(a.Creatable()) != 2 {
 		t.Error("something is left after a failed start", err, a.Creatable())

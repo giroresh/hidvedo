@@ -291,23 +291,21 @@ func (s *Server) heard(ctx context.Context, host string, st *agent.State, ps []s
 			now := s.now()
 			p.State, p.LastHandshake, p.ConfirmedVersion, p.ConfirmedAt, p.ProfileReasons = "active", &at, p.ProfileVersion, &now, nil
 			c := store.Change{ActorType: "system", ActorName: "agent", Action: "peer.connected", RecordID: p.ID, Detail: map[string]any{"name": p.Name}}
-			if err := s.Store.UpdatePeer(ctx, s.Tenant.ID, *p, &c); err != nil && !errors.Is(err, store.ErrNotFound) {
+			if err := s.Store.Connected(ctx, s.Tenant.ID, *p, at, now, c); err != nil {
 				return err
 			}
-			p.Version++
 			continue
 		}
 		// An imported device that connects again has the new key or port.
 		if p.ProfileVersion == 0 && len(p.ProfileReasons) > 0 && (p.LastHandshake == nil || at.After(*p.LastHandshake)) {
 			p.LastHandshake, p.ProfileReasons = &at, nil
-			if err := s.Store.UpdatePeer(ctx, s.Tenant.ID, *p, nil); err != nil && !errors.Is(err, store.ErrNotFound) {
+			if err := s.Store.Connected(ctx, s.Tenant.ID, *p, at, s.now(), store.Change{}); err != nil {
 				return err
 			}
-			p.Version++
 			continue
 		}
 		if p.LastHandshake == nil || at.Sub(*p.LastHandshake) > time.Minute {
-			if err := s.Store.Heard(ctx, s.Tenant.ID, p.ID, at); err != nil && !errors.Is(err, store.ErrNotFound) {
+			if err := s.Store.Heard(ctx, s.Tenant.ID, *p, at); err != nil {
 				return err
 			}
 		}
@@ -788,7 +786,11 @@ func (s *Server) changePeer(ctx context.Context, q *request, p store.Peer, i sto
 		if err := s.setOwner(ctx, &p, in.Owner); err != nil {
 			return err
 		}
-		moved = before != p.OwnerID+"/"+p.GroupID
+		if moved = before != p.OwnerID+"/"+p.GroupID; moved {
+			if err := alsoNeeds(q, "profiles:read"); err != nil { // the new owner can open it
+				return err
+			}
+		}
 		d["owner"] = in.Owner.ID
 	}
 	if in.Access != nil {
@@ -1118,7 +1120,7 @@ func (s *Server) renewKey(ctx context.Context, q *request, old store.Peer, i sto
 		slog.Error("the new key couldn't be stored", "error", err)
 		p.SecretPlace, p.SecretPath, sealed = "", "", ""
 	}
-	if err := errors.Join(s.Store.UpdatePeer(ctx, s.Tenant.ID, p, &c), s.Store.SetSecret(ctx, s.Tenant.ID, p.ID, sealed)); err != nil {
+	if err := s.Store.ReplaceKey(ctx, s.Tenant.ID, p, sealed, c); err != nil {
 		return store.Peer{}, "", err
 	}
 	if old.SecretPlace == "manager" && old.SecretPath != p.SecretPath {
@@ -1190,9 +1192,7 @@ func (s *Server) getProfile(w http.ResponseWriter, r *http.Request, q *request) 
 			return err
 		}
 		if p.DeliveredAt == nil {
-			now := s.now()
-			p.DeliveredAt = &now
-			if err := s.Store.UpdatePeer(r.Context(), s.Tenant.ID, p, nil); err != nil && !errors.Is(err, store.ErrNotFound) {
+			if err := s.Store.Delivered(r.Context(), s.Tenant.ID, p, s.now()); err != nil {
 				return err
 			}
 		}
@@ -1275,6 +1275,11 @@ func (s *Server) getConnection(w http.ResponseWriter, r *http.Request, q *reques
 
 // Tick does everything that isn't started by a visitor. It is called regularly.
 func (s *Server) Tick(ctx context.Context) error {
+	if v := s.secrets.Load().vault; v != nil {
+		// Before the lock: if it hangs, nobody has to wait. The client then refuses
+		// everything for a while.
+		v.Ping(ctx)
+	}
 	unlock := s.oneAtATime()
 	defer unlock()
 	s.cleanUp(ctx)

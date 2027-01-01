@@ -4,9 +4,9 @@ import assert from "node:assert/strict";
 import { readdirSync, readFileSync } from "node:fs";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
-import { ApiError, all, get, onLoggedOut, post } from "./api.ts";
+import { ApiError, all, get, logout, onLoggedOut, post } from "./api.ts";
 import { contrast, shades } from "./brand.ts";
-import { byName, explain, languages, pick, setLanguage, t, when } from "./i18n.ts";
+import { byName, explain, languages, localDay, pick, setLanguage, t, when } from "./i18n.ts";
 import { fileName, looksLikeKey, makeKeys, withPrivateKey } from "./keys.ts";
 import { possible } from "./webauthn.ts";
 
@@ -101,7 +101,19 @@ test("requests", async () => {
   await assert.rejects(get("/a"), (e: ApiError) => e.fields["name"]?.code === "required" && out === 0);
   await assert.rejects(get("/a"), (e: ApiError) => e.status === 401 && out === 1);
   await assert.rejects(get("/a"), (e: ApiError) => e.code === "offline");
+  answers = [[401, { code: "not_logged_in" }], [500, { code: "internal_error" }]];
+  await logout(); // there was no session any more
+  await assert.rejects(logout(), (e: ApiError) => e.status === 500);
+  await assert.rejects(logout(), (e: ApiError) => e.code === "offline");
+  globalThis.fetch = (async () => new Response("<html>", { status: 200 })) as typeof fetch;
+  await assert.rejects(get("/a"), (e: ApiError) => e instanceof ApiError && e.code === "internal_error");
   assert.equal(possible(), false);
+});
+
+test("a day is the day of the person", () => {
+  const end = new Date("2027-03-05T23:59:59"); // here, whatever that is in UTC
+  assert.equal(localDay(end.toISOString()), "2027-03-05");
+  assert.equal(localDay(end, 1), "2027-03-06");
 });
 
 test("an own colour can always be read", () => {

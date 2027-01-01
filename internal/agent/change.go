@@ -17,6 +17,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -61,6 +62,8 @@ func refuse(status int, code string, kv ...string) error {
 }
 
 const keepOld = 10 // earlier versions of a file
+
+var version = regexp.MustCompile(`^-\d{8}T\d{6}\.\d{6}\.conf$`)
 
 // AllowChange gives the permission to change. dir is for earlier versions of
 // the files and for keys that must be remembered while a peer is paused.
@@ -129,11 +132,14 @@ func (a *Agent) Apply(ctx context.Context, name string, c Change) (string, error
 			err = a.verify(ctx, name, steps)
 		}
 		if err != nil {
-			why := refuse(http.StatusInternalServerError, "change_undone")
-			if no := (refusal{}); errors.As(err, &no) {
+			ctx, cancel := undoTime(ctx)
+			defer cancel()
+			bad := a.undo(ctx, name, path, old, steps[:i+1])
+			why := undone(bad)
+			if no := (refusal{}); bad == nil && errors.As(err, &no) {
 				why = no
 			}
-			return "", errors.Join(why, err, a.undo(ctx, name, path, old, steps[:i+1]))
+			return "", errors.Join(why, err, bad)
 		}
 	}
 	for _, s := range steps {
@@ -196,6 +202,7 @@ func (a *Agent) plan(ctx context.Context, name string, actions []Action, data []
 			}
 		}
 	}
+	guarded := a.guarded(data, file, now)
 	known := func(k string) bool {
 		_, up := running[k]
 		return up || slices.ContainsFunc(file.Peers, func(p wgconf.Peer) bool { return p.PublicKey == k }) || slices.Contains(file.Paused, k)
@@ -224,11 +231,7 @@ func (a *Agent) plan(ctx context.Context, name string, actions []Action, data []
 			}
 		}
 		if slices.Contains(file.Paused, x.PublicKey) {
-			_, o, err := wgconf.Resume(data, x.PublicKey)
-			if err != nil {
-				return nil, nil, refuse(http.StatusNotFound, "peer_unknown")
-			}
-			has = append(slices.Clone(has), o.AllowedIPs...)
+			has = append(slices.Clone(has), wgconf.PausedIPs(data, x.PublicKey)...)
 		}
 		if err := a.allowed(x.PublicKey, has); err != nil {
 			return nil, nil, err
@@ -264,7 +267,7 @@ func (a *Agent) plan(ctx context.Context, name string, actions []Action, data []
 			}
 			ips = append(ips, nets...)
 			s.routes = nets
-			if err := free(owner, ips, x.PublicKey); err != nil {
+			if err := free(owner, guarded, ips, x.PublicKey); err != nil {
 				return nil, nil, err
 			}
 			n := wgconf.Settings{PublicKey: x.PublicKey, PresharedKey: x.PresharedKey, AllowedIPs: ips}
@@ -277,7 +280,7 @@ func (a *Agent) plan(ctx context.Context, name string, actions []Action, data []
 					slices.Sort(s.routes)
 					s.routes = slices.Compact(s.routes)
 				}
-				data2, err := wgconf.Remove(data, x.PublicKey)
+				data2, err := wgconf.Remove(data, x.PublicKey) // everywhere, if it is there twice
 				if err == nil {
 					data = data2
 				} else if _, up := running[x.PublicKey]; !up {
@@ -285,6 +288,9 @@ func (a *Agent) plan(ctx context.Context, name string, actions []Action, data []
 				}
 			} else {
 				data2, inFile, err := wgconf.Pause(data, x.PublicKey)
+				if errors.Is(err, wgconf.ErrTwice) {
+					return nil, nil, refuse(http.StatusConflict, "peer_twice")
+				}
 				if err != nil {
 					return nil, nil, refuse(http.StatusNotFound, "peer_unknown")
 				}
@@ -303,6 +309,9 @@ func (a *Agent) plan(ctx context.Context, name string, actions []Action, data []
 			}
 		case "resume":
 			data2, o, err := wgconf.Resume(data, x.PublicKey)
+			if errors.Is(err, wgconf.ErrTwice) {
+				return nil, nil, refuse(http.StatusConflict, "peer_twice")
+			}
 			if err != nil {
 				return nil, nil, refuse(http.StatusNotFound, "peer_unknown")
 			}
@@ -314,7 +323,7 @@ func (a *Agent) plan(ctx context.Context, name string, actions []Action, data []
 				}
 				o.PresharedKey = string(b)
 			}
-			if err := free(owner, o.AllowedIPs, x.PublicKey); err != nil {
+			if err := free(owner, guarded, o.AllowedIPs, x.PublicKey); err != nil {
 				return nil, nil, err
 			}
 			if !routesElsewhere(data) {
@@ -329,10 +338,34 @@ func (a *Agent) plan(ctx context.Context, name string, actions []Action, data []
 	return steps, data, nil
 }
 
-func free(owner map[netip.Prefix]string, ips []string, key string) error {
+// guarded are the ranges of protected devices. WireGuard sends traffic to the smallest
+// range that fits, so another device with a part of it would take it away. A range that
+// covers a whole range of the interface doesn't count: nobody could get an address then.
+func (a *Agent) guarded(data []byte, file wgconf.File, now *wgstate.Interface) (out []netip.Prefix) {
+	var all []string
+	for _, k := range a.limits.Protected {
+		for _, p := range now.Peers {
+			if p.PublicKey == k {
+				all = append(all, p.AllowedIPs...)
+			}
+		}
+		for _, p := range file.Peers {
+			if p.PublicKey == k {
+				all = append(all, p.AllowedIPs...)
+			}
+		}
+		all = append(all, wgconf.PausedIPs(data, k)...)
+	}
+	own := prefixes(file.Addresses)
+	return slices.DeleteFunc(prefixes(all), func(p netip.Prefix) bool {
+		return slices.ContainsFunc(own, func(o netip.Prefix) bool { return within(o.Masked(), []netip.Prefix{p}) })
+	})
+}
+
+func free(owner map[netip.Prefix]string, guarded []netip.Prefix, ips []string, key string) error {
 	for _, r := range ips {
 		p := netip.MustParsePrefix(r)
-		if k := owner[p]; k != "" && k != key {
+		if k := owner[p]; k != "" && k != key || slices.ContainsFunc(guarded, p.Overlaps) {
 			return refuse(http.StatusConflict, "address_in_use", "address", r)
 		}
 		owner[p] = key
@@ -458,6 +491,8 @@ func keepVersion(dir, name string, data []byte) error {
 	if err != nil {
 		return err
 	}
+	// Without those of an interface called, for example, wg0-guests.
+	all = slices.DeleteFunc(all, func(f string) bool { return !version.MatchString(filepath.Base(f)[len(name):]) })
 	slices.Sort(all)
 	for len(all) > keepOld {
 		if err := os.Remove(all[0]); err != nil {

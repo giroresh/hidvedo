@@ -66,7 +66,15 @@ systemctl daemon-reload
 systemctl enable --now hidvedo-agent-guests.service
 ```
 
-To withdraw a permission, delete its file and run the last two commands of the first example again.
+To withdraw a permission, delete its file and run the last two commands of the first example again. For `guests.conf`, also remove the service and the rules that are already in force:
+
+```
+systemctl disable --now hidvedo-agent-guests.service
+rm /etc/systemd/system/hidvedo-agent-guests.service /var/lib/hidvedo-agent/guests.json
+nft delete table inet hidvedo
+```
+
+After that, guests and connected networks are no longer restricted.
 
 **Commands in the configuration file** (`PreUp`, `PostUp`, `PreDown`, `PostDown`) run as root. HídVédő shows them but never changes them, regardless of its permissions.
 
@@ -89,11 +97,16 @@ HIDVEDO_AGENT_NETWORKS=192.168.50.0/24
 | `HIDVEDO_AGENT_NETWORKS` | Private networks that may be [connected](#connect-other-networks) | None |
 | `HIDVEDO_AGENT_CREATE` | Names of interfaces that may be [created](#create-interfaces) | None |
 
+**Public addresses in the tunnel:** in the page, an interface can only get private ranges (`10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16`, `100.64.0.0/10` and `fc00::/7` for IPv6). Otherwise, a compromised server program could direct traffic for addresses on the internet into the tunnel. If your devices use public addresses, for example global IPv6 addresses, there are two ways:
+
+- For an interface that is created in the page, name the public range in `HIDVEDO_AGENT_RANGE`, **together with the private ranges** that are in use: `HIDVEDO_AGENT_RANGE=10.1.0.0/24,2001:db8:1:2::/64`.
+- For an existing interface, enter the range in its configuration file. Ranges that are already there can always stay.
+
 Several values are separated by commas. Apply the changes with `systemctl try-restart hidvedo-agent.service`. With an invalid value, the agent does not start, and `journalctl -u hidvedo-agent` shows the reason.
 
 ## Create interfaces
 
-Specify the permitted names in `/etc/hidvedo/agent.env`, for example `HIDVEDO_AGENT_CREATE=wg1`. If a range is set, it must include the range of the new interface. Then run the following commands, and `systemctl enable` once for each name:
+Specify the permitted names in `/etc/hidvedo/agent.env`, for example `HIDVEDO_AGENT_CREATE=wg1`. If `HIDVEDO_AGENT_RANGE` is set, it must include the range of the new interface. Without it, only private ranges are possible. Then run the following commands, and `systemctl enable` once for each name:
 
 ```
 install -m 644 systemd/hidvedo-agent-start@.{path,service} /etc/systemd/system/

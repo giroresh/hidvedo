@@ -21,9 +21,11 @@ await new Promise((r) => (ws.onopen = r));
 let id = 0;
 const waiting = {};
 export const errors = [], foreign = [];
+export const dialogs = { yes: true, seen: [] }; // questions of the browser, and our answer
 ws.onmessage = (m) => {
   m = JSON.parse(m.data);
   if (m.id) waiting[m.id](m.result ?? m.error);
+  if (m.method === "Page.javascriptDialogOpening") { dialogs.seen.push(m.params.message || m.params.type); cd("Page.handleJavaScriptDialog", { accept: dialogs.yes }); }
   if (m.method === "Runtime.exceptionThrown") errors.push(m.params.exceptionDetails.exception?.description ?? m.params.exceptionDetails.text);
   if (m.method === "Runtime.consoleAPICalled" && m.params.type === "error") errors.push(m.params.args.map((a) => a.value ?? a.description).join(" "));
   if (m.method === "Log.entryAdded" && m.params.entry.source === "security") errors.push(m.params.entry.text);

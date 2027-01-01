@@ -12,20 +12,35 @@
     state: stopped
   when: hidvedo_guests_unit.stat.exists
 
-- name: Guests, remove the files
+- name: Guests, take the permission back
   ansible.builtin.file:
     path: "{{ item }}"
     state: absent
   loop:
     - /etc/systemd/system/hidvedo-agent.service.d/guests.conf
     - /etc/systemd/system/hidvedo-agent-guests.service
-    - /var/lib/hidvedo-agent/guests.json
-  notify: Restart the agent
   register: hidvedo_guests_files
+
+# At once and not at the end: the running agent still has the permission, and the
+# server would have it set the rules again. The socket starts it when it is needed.
+- name: Guests, stop the agent # noqa: no-handler
+  ansible.builtin.systemd_service:
+    name: hidvedo-agent.service
+    state: stopped
+    daemon_reload: true
+  when: hidvedo_guests_files is changed and not ansible_check_mode
+  register: hidvedo_guests_stop
+  failed_when: hidvedo_guests_stop is failed and 'not find' not in (hidvedo_guests_stop.msg | default(''))
+
+- name: Guests, forget the rules
+  ansible.builtin.file:
+    path: /var/lib/hidvedo-agent/guests.json
+    state: absent
+  register: hidvedo_guests_list
 
 - name: Guests, remove the firewall rules
   ansible.builtin.command: nft delete table inet hidvedo
   register: hidvedo_guests_table
   changed_when: hidvedo_guests_table.rc == 0
   failed_when: false
-  when: hidvedo_guests_files is changed and not ansible_check_mode
+  when: (hidvedo_guests_files is changed or hidvedo_guests_list is changed) and not ansible_check_mode

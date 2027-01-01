@@ -3,10 +3,10 @@
 import { useEffect, useState, type ReactNode } from "react";
 import { del, get, patch, post, put, request } from "./api.ts";
 import { brand, show } from "./brand.ts";
-import { byName, date, explain, has, t } from "./i18n.ts";
+import { byName, date, explain, has, localDay, t } from "./i18n.ts";
 import { LogList, ServiceForm } from "./devices.tsx";
 import type { Brand, Change, Drift, Group, Host, Iface, JoinCode, LdapInfo, LoginInfo, Net, Notice, Page, Part, Peer, Service, StoreInfo, Token, User } from "./types.ts";
-import { Check, Cmd, Err, Field, Fold, Form, HostPick, Options, Sure, Title, firstVisit, useDo, useLoad } from "./ui.tsx";
+import { Check, Cmd, Err, Field, Fold, Form, HostPick, Options, Sure, Title, firstVisit, useAll, useDo, useLoad } from "./ui.tsx";
 
 // ---- import
 
@@ -241,7 +241,7 @@ export function Catalog() {
 // ---- users
 
 export function Users({ me }: { me: User }) {
-  const users = useLoad<Page<User>>("/users?limit=200");
+  const users = useAll<User>("/users");
   const [adding, setAdding] = useState(false);
   const [name, setName] = useState("");
   const [role, setRole] = useState("member");
@@ -266,8 +266,8 @@ export function Users({ me }: { me: User }) {
         <Options legend={t("u_role")} value={role} set={setRole} options={[{ id: "member", title: t("member"), text: t("u_member_h") }, { id: "admin", title: t("admin"), text: t("u_admin_h") }]} />
         <div className="row"><button className="main" disabled={busy}>{t("add")}</button><button type="button" onClick={() => setAdding(false)}>{t("cancel")}</button></div>
       </Form></div>}
-      <Err e={error} not={["name", "area_id"]} />
-      <div className="card"><ul className="list">{byName(users.data?.items ?? []).map((u) => (
+      <Err e={error ?? users.error} not={["name", "area_id"]} />
+      <div className="card"><ul className="list">{byName(users.data ?? []).map((u) => (
         <li key={u.id}><span><b>{u.name}</b> {u.state === "locked" && <span className="badge bad">{t("u_locked")}</span>}<br /><span className="soft small">{t(u.role)} · {u.sources.join(", ")}</span></span>
           {u.id !== me.id && <span className="row">
             {u.sources.includes("local") && <button disabled={busy} onClick={() => act(async () => setCode({ name: u.name, code: (await post<{ start_code: string }>(`/users/${u.id}/start-code`)).start_code }))}>{t("u_reset")}</button>}
@@ -285,14 +285,14 @@ export function Users({ me }: { me: User }) {
             <button disabled={busy} onClick={() => act(() => del(`/users/${u.id}?peers=transfer&transfer_to=${me.id}`))}>{t("u_give", { name: me.name })}</button>
             <button onClick={() => setRemoving("")}>{t("cancel")}</button></div></div>}
         </li>))}</ul></div>
-      <Groups users={users.data?.items ?? []} />
+      <Groups users={users.data ?? []} />
       <Tokens />
     </main>
   );
 }
 
 const allScopes = ["peers:read", "peers:write", "profiles:read", "share:write", "diagnoses:write", "services:read", "services:write", "interfaces:read", "interfaces:write", "users:read", "users:write", "changes:read"];
-const inDays = (n: number) => new Date(Date.now() + n * 86_400_000).toISOString().slice(0, 10);
+const inDays = (n: number) => localDay(new Date(), n);
 
 /** Tokens lets other programs in, for example Ansible. */
 function Tokens() {
@@ -321,6 +321,7 @@ function Tokens() {
           <Field label={t("name")} value={name} set={setName} hint={t("tk_name_h")} error={error} field="name" focus />
           <p><b>{t("tk_scopes")}</b></p>
           <div className="opts">{allScopes.map((s) => <Check key={s} value={scopes.includes(s)} set={(on) => setScopes(on ? [...scopes, s] : scopes.filter((x) => x !== s))} title={t("sc_" + s)} text={s} />)}</div>
+          {!scopes.includes("profiles:read") && ["share:write", "users:write", "peers:write"].some((s) => scopes.includes(s)) && <p className="soft small">{t("tk_profiles")}</p>}
           <Field label={t("expires")} type="date" value={until} set={setUntil} min={inDays(1)} hint={t("tk_until_h")} error={error} field="expires_at" />
           <div className="row"><button className="main" disabled={busy || !scopes.length || !until}>{t("tk_make")}</button><button type="button" onClick={() => setAdding(false)}>{t("cancel")}</button></div>
         </Form></div>}
@@ -456,10 +457,10 @@ function Facts({ part }: { part: Part }) {
 export function AgentPage({ id }: { id: string }) {
   const hosts = useLoad<Host[]>("/hosts", 4000);
   const ifaces = useLoad<Iface[]>("/interfaces");
-  const peers = useLoad<Page<Peer>>("/peers?limit=200");
+  const peers = useAll<Peer>("/peers");
   const h = hosts.data?.find((x) => x.id === id) ?? hosts.data?.[0];
   const several = (hosts.data?.length ?? 0) > 1;
-  const name = (k: string) => { const p = peers.data?.items.find((x) => x.public_key === k); return p ? <a href={"#/device/" + p.id}>{p.name}</a> : <span className="key">{k}</span>; };
+  const name = (k: string) => { const p = peers.data?.find((x) => x.public_key === k); return p ? <a href={"#/device/" + p.id}>{p.name}</a> : <span className="key">{k}</span>; };
   return (
     <main className="narrow">
       <Title>{t("nav_agent")}</Title>

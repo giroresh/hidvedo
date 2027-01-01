@@ -23,6 +23,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -57,7 +58,14 @@ type Client struct {
 	lock  sync.Mutex
 	token string
 	until time.Time
+
+	down atomic.Int64 // until then it isn't asked again
 }
+
+const (
+	slow  = 2 * time.Second  // a failure that took longer
+	pause = 15 * time.Second // is not repeated for so long
+)
 
 var pathPart = regexp.MustCompile(`^[A-Za-z0-9_.-]+$`)
 
@@ -116,8 +124,16 @@ func (v *Client) call(ctx context.Context, method, path, token string, in, out a
 		req.Header.Set("X-Vault-Token", token)
 	}
 	req.Header.Set("X-Vault-Request", "true")
+	began := time.Now()
+	if began.UnixMicro() < v.down.Load() {
+		return fmt.Errorf("%w: it didn't answer just now", ErrUnreachable)
+	}
 	resp, err := v.http.Do(req)
 	if err != nil {
+		// It hangs. Trying it for each of many devices would take minutes.
+		if !errors.Is(ctx.Err(), context.Canceled) && time.Since(began) > slow {
+			v.down.Store(time.Now().Add(pause).UnixMicro())
+		}
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}

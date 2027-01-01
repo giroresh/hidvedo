@@ -18,7 +18,7 @@ import (
 
 const (
 	maxWaiting = 64 // connections that didn't say yet who they are
-	maxPerAddr = 4  // of them from one address
+	maxPerAddr = 4  // of them from one address, or from one network with IPv6
 )
 
 // Visitor is an agent that proved to have its key.
@@ -94,15 +94,24 @@ func (h *Hub) Serve(ctx context.Context, l net.Listener) error {
 			continue
 		}
 		from := addrOf(c)
-		if !h.enter(from) {
+		if !h.enter(place(from)) {
 			c.Close()
 			continue
 		}
 		go func() {
-			defer h.leave(from)
+			defer h.leave(place(from))
 			h.greet(ctx, c, from)
 		}()
 	}
+}
+
+// place is what counts as one caller. Whoever has one IPv6 address has very many.
+func place(addr string) string {
+	if a, err := netip.ParseAddr(addr); err == nil && a.Is6() {
+		p, _ := a.Prefix(48)
+		return p.String()
+	}
+	return addr
 }
 
 func addrOf(c net.Conn) string {

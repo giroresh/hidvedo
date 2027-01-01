@@ -23,6 +23,10 @@ type Settings struct {
 // ErrNoPeer means that there is no such peer in the file.
 var ErrNoPeer = errors.New("no such peer in the file")
 
+// ErrTwice means that the peer is there more than once. Only a person can say which
+// of them counts.
+var ErrTwice = errors.New("this peer is in the file more than once")
+
 // block finds the lines of a peer, from its [Peer] line to its last setting.
 // Comments around it stay where they are: they may be about something else.
 func block(lines []string, key string, paused bool) (from, to int, s Settings, err error) {
@@ -86,11 +90,41 @@ func edit(data []byte, key string, paused bool, change func([]string) []string) 
 	if err != nil {
 		return nil, s, err
 	}
+	if rest, err := removeOne(data, key); err != nil {
+		return nil, s, err
+	} else if _, err := removeOne(rest, key); err == nil {
+		return nil, s, ErrTwice
+	}
 	return []byte(strings.Join(slices.Concat(lines[:from], change(slices.Clone(lines[from:to])), lines[to:]), "\n")), s, nil
 }
 
-// Remove takes a peer out of the file, also a paused one.
+// PausedIPs are the addresses of a paused peer.
+func PausedIPs(data []byte, key string) (out []string) {
+	lines := strings.Split(string(data), "\n")
+	for {
+		_, to, s, err := block(lines, key, true)
+		if err != nil {
+			return out
+		}
+		out, lines = append(out, s.AllowedIPs...), lines[to:]
+	}
+}
+
+// Remove takes a peer out of the file, also a paused one, and everywhere if it is
+// there more than once. Otherwise it would be back at the next start.
 func Remove(data []byte, key string) ([]byte, error) {
+	out, err := removeOne(data, key)
+	for err == nil {
+		data = out
+		out, err = removeOne(data, key)
+		if errors.Is(err, ErrNoPeer) {
+			return data, nil
+		}
+	}
+	return nil, err
+}
+
+func removeOne(data []byte, key string) ([]byte, error) {
 	lines := strings.Split(string(data), "\n")
 	from, to, _, err := block(lines, key, false)
 	if errors.Is(err, ErrNoPeer) {

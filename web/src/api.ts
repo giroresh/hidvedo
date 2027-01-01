@@ -23,8 +23,16 @@ let loggedOut: (again?: boolean) => void = () => {};
 export const onLoggedOut = (f: (again?: boolean) => void) => {
   loggedOut = f;
 };
+/** logout ends the session. If that fails, it throws: the session is still there then. */
+export const logout = async () => {
+  try {
+    await request("POST", "/auth/logout");
+  } catch (e) {
+    if (!(e instanceof ApiError) || e.status !== 401) throw e; // 401: it had ended already
+  }
+};
 /** loginAgain ends the session. The address stays, so people come back to the same view. */
-export const loginAgain = () => request("POST", "/auth/logout").then(() => loggedOut(true), () => loggedOut(true));
+export const loginAgain = () => logout().then(() => loggedOut(true));
 
 export async function request(method: string, path: string, body?: unknown, accept = "application/json"): Promise<Response> {
   let r: Response;
@@ -50,7 +58,11 @@ export async function request(method: string, path: string, body?: unknown, acce
 async function json<T>(method: string, path: string, body?: unknown): Promise<T> {
   const r = await request(method, path, body);
   const text = await r.text();
-  return (text ? JSON.parse(text) : undefined) as T;
+  try {
+    return (text ? JSON.parse(text) : undefined) as T;
+  } catch {
+    throw new ApiError(r.status, { code: "internal_error" }); // for example the page of a proxy
+  }
 }
 
 export const get = <T>(path: string) => json<T>("GET", path);

@@ -56,9 +56,12 @@ The first command only checks whether the file is complete and the master key fi
 After a restore:
 
 - All users have to log in again.
+- **All API tokens are deleted.** Otherwise, a token that was withdrawn after the backup was made would be valid again. Create new tokens and enter them in your programs and in the terminal.
+- One-time links that had not been opened are withdrawn. Create new ones if they are still needed.
 - WireGuard itself is not changed. The page shows the differences, and you decide on each of them.
 - Guests that are not in the backup remain blocked until you decide.
 - **Check the list of users.** Accounts that were locked after the backup was made can log in again.
+- The same applies if you use backup and restore to move from SQLite to PostgreSQL or back.
 - Further WireGuard servers do not have to be connected again.
 
 ## Update

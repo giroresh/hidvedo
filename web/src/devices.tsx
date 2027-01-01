@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: MPL-2.0
 
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { type ApiError, all, del, patch, post, put, request } from "./api.ts";
-import { byName, date, t, when } from "./i18n.ts";
+import { byName, date, localDay, t, when } from "./i18n.ts";
 import { fileName, looksLikeKey, makeKeys, withPrivateKey } from "./keys.ts";
 import type { Access, ByHand, Change, Connection, Group, Iface, Net, Page, Peer, PeerResult, Service, StoreInfo, User, Link, NewLink, Diagnosis, Host } from "./types.ts";
-import { Check, Cmd, Copy, Err, Field, Form, type Opt, Options, Picture, Qr, saveFile, Select, Sure, Title, useDo, useLoad, HostPick, onHost } from "./ui.tsx";
+import { Check, Cmd, Copy, Err, Field, Form, type Opt, Options, Picture, Qr, saveFile, Select, Sure, Title, mayLeave, useAll, useDo, useKeep, useLoad, HostPick, onHost } from "./ui.tsx";
 
 const alive = (p: Peer) => !!p.last_handshake && Date.now() - new Date(p.last_handshake).getTime() < 180_000;
 
@@ -23,10 +23,10 @@ export function Badge({ p }: { p: Peer }) {
 
 /** useOwners lists everybody a device can belong to. */
 function useOwners(on: boolean, me: User, now = "") {
-  const users = useLoad<Page<User>>(on ? "/users?limit=200" : null);
+  const users = useAll<User>(on ? "/users" : null);
   const groups = useLoad<Group[]>(on ? "/groups" : null);
   const list: [string, string][] = [
-    ...byName(users.data?.items ?? [me]).filter((u) => u.state === "active" || "user:" + u.id === now).map((u): [string, string] => ["user:" + u.id, u.name]),
+    ...byName(users.data ?? [me]).filter((u) => u.state === "active" || "user:" + u.id === now).map((u): [string, string] => ["user:" + u.id, u.name]),
     ...byName(groups.data ?? []).map((g): [string, string] => ["group:" + g.id, t("group_of", { name: g.name })])];
   return list;
 }
@@ -45,7 +45,9 @@ export function Devices({ me }: { me: User }) {
   useEffect(() => {
     if (!first.data) return;
     if (!first.data.next_cursor) return setPeers(first.data.items);
-    all<Peer>("/peers?q=" + encodeURIComponent(q)).then(setPeers, () => {});
+    let old = false; // somebody typed on
+    all<Peer>("/peers?q=" + encodeURIComponent(q)).then((l) => { if (!old) setPeers(l); }, () => {});
+    return () => { old = true; };
   }, [first.data, q]);
   const steps = setup.data?.open_steps ?? [];
   const where: Record<string, string> = { secret_store: "#/settings", agent: "#/agent", interface: "#/import" };
@@ -99,13 +101,13 @@ function ProfileView({ p, big }: { p: Peer; big?: boolean }) {
   );
 }
 
-function Once({ text, name, qr }: { text: string; name: string; qr: boolean }) {
+function Once({ text, name, qr, saved }: { text: string; name: string; qr: boolean; saved: () => void }) {
   return (
     <>
       <p className="note w">{t("once")}</p>
       {qr && <Qr text={text} alt={t("show_qr")} />}
       <pre>{text}</pre>
-      <div className="row"><button onClick={() => saveFile(fileName(name), text)}>{t("save_file")}</button><Copy text={text} /></div>
+      <div className="row"><button onClick={() => { saveFile(fileName(name), text); saved(); }}>{t("save_file")}</button><Copy text={text} done={saved} /></div>
     </>
   );
 }
@@ -119,7 +121,7 @@ const ByHandView = ({ b }: { b: ByHand }) => (
 );
 
 /** Live waits for the first handshake. */
-function Live({ p, iface }: { p: Peer; iface?: Iface }) {
+function Live({ p, iface, connected }: { p: Peer; iface?: Iface; connected: () => void }) {
   const c = useLoad<Connection>(`/peers/${p.id}/connection`, 2000);
   const [slow, setSlow] = useState(false);
   useEffect(() => {
@@ -127,6 +129,7 @@ function Live({ p, iface }: { p: Peer; iface?: Iface }) {
     return () => clearTimeout(x);
   }, []);
   const on = c.data?.connected;
+  useEffect(() => { if (on) connected(); }, [on, connected]);
   return (
     <>
       <div className={"state " + (on ? "ok" : "wait")} role="status"><span className="dot" />{on ? t("connected_at", { time: new Date(c.data!.last_handshake!).toLocaleTimeString() }) : t("wait")}</div>
@@ -194,7 +197,7 @@ export function ServiceForm({ done, old, cancel, host }: { done: (s: Service) =>
   const body = () => ({ ...(old || !at ? {} : { host_id: at }), name, address, protocol, port: Number(port) || 0 });
   return (
     // Not a form: it can be inside the one of the wizard.
-    <div className="sub" onKeyDown={(e) => { if (e.key === "Enter" && e.target instanceof HTMLInputElement) { e.preventDefault(); save(); } }}>
+    <div className="sub" onKeyDown={(e) => { if (e.key === "Enter" && e.target instanceof HTMLInputElement) { e.preventDefault(); if (!busy) save(); } }}>
       <h2>{old ? t("edit") : t("add_service")}</h2>
       <HostPick hosts={hosts.data ?? []} value={at ?? ""} set={setServer} />
       <div className="grid2">
@@ -209,20 +212,25 @@ export function ServiceForm({ done, old, cancel, host }: { done: (s: Service) =>
   );
 }
 
-function Reach({ value, set, host }: { value: Access; set: (a: Access) => void; host?: string }) {
+function Reach({ value, set, host, own = [] }: { value: Access; set: (a: Access) => void; host?: string; own?: string[] }) {
   const all = useLoad<Service[]>("/services");
   const services = { ...all, data: all.data?.filter((s) => s.host_id === host) };
+  const nets = useLoad<Net[]>("/networks");
+  const here = nets.data?.filter((n) => n.host_id === host && !own.includes(n.range)); // not what is behind the device itself
   const [adding, setAdding] = useState(false);
   const ids = value.service_ids ?? [];
+  const netIds = value.network_ids ?? [];
+  const toggleNet = (id: string, on: boolean) => set({ ...value, network_ids: on ? [...netIds, id] : netIds.filter((x) => x !== id) });
   const toggle = (id: string, on: boolean) => set({ ...value, service_ids: on ? [...ids, id] : ids.filter((x) => x !== id) });
   return (
     <>
-      <Options legend={t("q2")} value={value.mode} set={(m) => set({ mode: m as Access["mode"], service_ids: ids })} options={[{ id: "selected", title: t("selected"), text: t("selected_d") }, { id: "everything", title: t("all"), text: t("all_d") }]} />
+      <Options legend={t("q2")} value={value.mode} set={(m) => set({ ...value, mode: m as Access["mode"], service_ids: ids })} options={[{ id: "selected", title: t("selected"), text: t("selected_d") }, { id: "everything", title: t("all"), text: t("all_d") }]} />
       {value.mode === "selected" && (
         <div className="sub">
           {services.data && !services.data.length && !adding && <p>{t("no_services")}</p>}
           <div className="opts">{byName(services.data ?? []).map((s) => <Check key={s.id} value={ids.includes(s.id)} set={(on) => toggle(s.id, on)} title={s.name} text={`${s.address}, ${s.protocol.toUpperCase()} ${s.port}`} />)}</div>
-          <Err e={services.error} />
+          {!!here?.length && <><p><b>{t("reach_nets")}</b></p><div className="opts">{byName(here).map((n) => <Check key={n.id} value={netIds.includes(n.id)} set={(on) => toggleNet(n.id, on)} title={n.name} text={n.range} />)}</div></>}
+          <Err e={services.error ?? nets.error} />
           {!adding && <button type="button" onClick={() => setAdding(true)}>{t("add_service")}</button>}
         </div>
       )}
@@ -232,6 +240,7 @@ function Reach({ value, set, host }: { value: Access; set: (a: Access) => void; 
   );
 }
 
+const nothing = (a: Access) => a.mode === "selected" && !a.service_ids?.length && !a.network_ids?.length;
 const cleanAccess = (a: Access): Access => (a.mode === "everything" ? { mode: "everything" } : a);
 
 // ---- who makes the key
@@ -289,15 +298,18 @@ function Result({ r, priv, iface }: { r: PeerResult; priv: string; iface?: Iface
   const once = r.profile_once && (priv ? withPrivateKey(r.profile_once, priv) : r.profile_once);
   const phone = p.kind === "phone" || p.kind === "guest";
   const [here, setHere] = useState(false);
+  const [safe, setSafe] = useState(false);
+  const done = useCallback(() => setSafe(true), []);
+  useKeep(!!once && !safe);
   return (
     <>
       {r.by_hand && <ByHandView b={r.by_hand} />}
       <p>{own ? t("how_own") : p.kind === "network" ? t("how_network") : phone && !here ? t("how_phone") : t("how_file")}</p>
       {phone && !own && !here && <p><button className="link" onClick={() => setHere(true)}>{t("on_phone")}</button></p>}
       {p.kind === "server" && p.profile.secret_path && <><p>{t("how_server", { field: "profile" })}</p><Cmd text={p.profile.secret_path} /></>}
-      {once ? <Once text={once} name={p.name} qr={!!priv && !here} /> : <ProfileView p={p} big />}
+      {once ? <Once text={once} name={p.name} qr={!!priv && !here} saved={done} /> : <ProfileView p={p} big />}
       {p.kind === "network" && <OtherSide p={p} iface={iface} />}
-      <Live p={p} iface={iface} />
+      <Live p={p} iface={iface} connected={done} />
     </>
   );
 }
@@ -336,7 +348,7 @@ export function Wizard({ me }: { me: User }) {
   const store = useLoad<StoreInfo>("/settings/secret-store");
   const { error, setError, busy, run } = useDo();
   const i = ifaces.data?.find((x) => x.id === iface) ?? ifaces.data?.[0];
-  const day = (n: number) => new Date(Date.now() + n * 86_400_000).toISOString().slice(0, 10);
+  const day = (n: number) => localDay(new Date(), n);
   const choose = (k: string) => { setKind(k); setUntil(k === "guest" ? day(7) : ""); };
 
   const next = async () => {
@@ -348,7 +360,7 @@ export function Wizard({ me }: { me: User }) {
       if (kind === "network" && !behind.trim()) return setBad("behind");
       return setStep(2);
     }
-    if (step === 2) return access.mode === "selected" && !access.service_ids?.length ? setBad("access") : setStep(3);
+    if (step === 2) return nothing(access) ? setBad("access") : setStep(3);
     const k = await key.make();
     if (!k || !i) return;
     await run(async () => {
@@ -360,7 +372,7 @@ export function Wizard({ me }: { me: User }) {
       });
       setResult({ r, priv: k.priv });
       setStep(4);
-    }, (e) => { if (e.fields["routed_networks"]) setStep(1); else if (e.fields["one_way"] || e.fields["enforce"]) setStep(2); });
+    }, (e) => { if (["routed_networks", "name", "owner", "expires_at"].some((f) => e.fields[f])) setStep(1); else if (e.fields["one_way"] || e.fields["enforce"] || e.fields["access"]) setStep(2); });
   };
   const kinds: Opt[] = ["phone", "computer", "server", "guest", "network"].map((x) => ({ id: x, title: t(x), text: t(x + "_d") }));
   return (
@@ -387,7 +399,7 @@ export function Wizard({ me }: { me: User }) {
                 {bad === "behind" && <p className="err" role="alert">{t("e_required")}</p>}
               </>}
               <Select label={t("owner")} value={owner} set={setOwner} options={owners} />
-              {(ifaces.data?.length ?? 0) > 1 && <Select label={t("iface")} value={i?.id ?? ""} set={(x) => { setIface(x); setAccess({ ...access, service_ids: [] }); }} options={ifaces.data!.map((x) => [x.id, onHost(x, hosts.data)])} />}
+              {(ifaces.data?.length ?? 0) > 1 && <Select label={t("iface")} value={i?.id ?? ""} set={(x) => { setIface(x); setAccess({ ...access, service_ids: [], network_ids: [] }); }} options={ifaces.data!.map((x) => [x.id, onHost(x, hosts.data)])} />}
               {kind && <Field label={t("expires")} type="date" value={until} set={setUntil} min={day(1)} />}
             </>}
             {step === 2 && <>
@@ -444,7 +456,7 @@ export function Device({ id, me }: { id: string; me: User }) {
   const guarded = hosts.data?.some((h) => h.id === iface?.host_id && h.limits.protected.includes(p.public_key));
   if (result) return (
     <main className="narrow"><div className="card"><Title>{t("q4", { name: p.name })}</Title><Result r={result.r} priv={result.priv} iface={iface} />
-      <div className="row nav"><span /><button className="main" onClick={() => { setResult(undefined); peer.reload(); log.reload(); }}>{t("done")}</button></div></div></main>
+      <div className="row nav"><span /><button className="main" onClick={() => { if (!mayLeave()) return; setResult(undefined); peer.reload(); log.reload(); }}>{t("done")}</button></div></div></main>
   );
   return (
     <main className="narrow">
@@ -468,6 +480,7 @@ export function Device({ id, me }: { id: string; me: User }) {
           {version ? <tr><th>{t("version")}</th><td>{version}</td></tr> : null}
           <tr><th>{t("expires")}</th><td>{p.expires_at ? date(p.expires_at) : t("never")}</td></tr>
         </tbody></table>
+        <Err e={peer.error} />
         <Err e={error} not={["name", "expires_at"]} />
         {note && <p className="note">{note}</p>}
         <div className="row">
@@ -530,7 +543,8 @@ const always = (kind: string) => kind === "guest" || kind === "network";
 function Edit({ p, me, host, save, busy, error }: { p: Peer; me: User; host?: string; save: (b: unknown) => void; busy: boolean; error?: ApiError }) {
   const [name, setName] = useState(p.name);
   const [owner, setOwner] = useState(ownerKey(p));
-  const [until, setUntil] = useState(p.expires_at?.slice(0, 10) ?? "");
+  const end = p.expires_at ? localDay(p.expires_at) : "";
+  const [until, setUntil] = useState(end);
   const [access, setAccess] = useState<Access | undefined>(p.access);
   const [oneWay, setOneWay] = useState(!!p.one_way);
   const [enforce, setEnforce] = useState(!!p.enforce);
@@ -538,13 +552,13 @@ function Edit({ p, me, host, save, busy, error }: { p: Peer; me: User; host?: st
   return (
     <div className="sub"><Form go={() => save({
       name, ...(owner && owner !== ownerKey(p) ? { owner: toOwner(owner) } : {}), ...(access && JSON.stringify(access) !== JSON.stringify(p.access) ? { access: cleanAccess(access) } : {}),
-      ...(until !== (p.expires_at?.slice(0, 10) ?? "") ? { expires_at: until ? new Date(until + "T23:59:59").toISOString() : null } : {}), ...(oneWay !== !!p.one_way ? { one_way: oneWay } : {}), ...(enforce !== !!p.enforce ? { enforce } : {}),
+      ...(until !== end ? { expires_at: until ? new Date(until + "T23:59:59").toISOString() : null } : {}), ...(oneWay !== !!p.one_way ? { one_way: oneWay } : {}), ...(enforce !== !!p.enforce ? { enforce } : {}),
     })}>
       <Field label={t("name")} value={name} set={setName} error={error} field="name" />
       <Select label={t("owner")} value={owner} set={setOwner} options={owner ? list : [["", "–"], ...list]} />
       <Field label={t("expires")} type="date" value={until} set={setUntil} error={error} field="expires_at" />
       {p.kind === "network" && access && <Check value={oneWay} set={setOneWay} title={t("one_way")} text={t("one_way_d")} />}
-      {access && <><h2>{t(p.kind === "network" ? "q2_net" : "q2")}</h2><Reach value={access} set={setAccess} host={host} />{!always(p.kind) && <Check value={enforce} set={setEnforce} title={t("enforce")} text={t("enforce_d")} />}</>}
+      {access && <><h2>{t(p.kind === "network" ? "q2_net" : "q2")}</h2><Reach value={access} set={setAccess} host={host} own={p.routed_networks} />{!always(p.kind) && <Check value={enforce} set={setEnforce} title={t("enforce")} text={t("enforce_d")} />}</>}
       <button className="main" disabled={busy}>{t("save")}</button>
     </Form></div>
   );

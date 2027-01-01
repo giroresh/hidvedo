@@ -462,6 +462,11 @@ func TestWizardWithoutStorage(t *testing.T) {
 	f.sees(private)
 	f.press("esc")
 	f.sees(f.T("once"), "Cancel") // asks before it is gone
+	f.press("enter", "ctrl+c")
+	f.sees(f.T("once"), "Cancel") // here too
+	if f.quit {
+		t.Error("the only copy is gone")
+	}
 	f.press("enter", "f")
 	b, err := os.ReadFile(filepath.Join(f.Folder, "Eva-31mphone.conf"))
 	if err != nil || string(b) != h.text {

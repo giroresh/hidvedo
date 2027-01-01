@@ -35,6 +35,8 @@ func full(t *testing.T) *Store {
 	must(t, s.CreatePeer(ctx, tn, Peer{ID: "p", InterfaceID: "i", Kind: "guest", Name: "Ádám telefonja ✓", OwnerID: "u1", PublicKey: "P", KeyOrigin: "server", State: "active", AccessMode: "selected", NetworkIDs: []string{"n"},
 		Addresses: []string{"10.0.0.7", "fd00::7"}, ExpiresAt: &until, SecretPlace: "database"}, "encrypted", change))
 	must(t, s.AddFactor(ctx, tn, Factor{ID: "f", UserID: "u1", Type: "totp", Name: "App", Secret: "S"}))
+	must(t, s.CreateLink(ctx, tn, Link{ID: "l", PeerID: "p", State: "open", CreatedBy: "A", TokenHash: "th", CodeHash: "ch", AttemptsLeft: 5, CreatedAt: time.Now(), ExpiresAt: until}, change))
+	must(t, s.CreateToken(ctx, tn, Token{ID: "k", Name: "Ansible", Scopes: []string{"peers:read"}, CreatedBy: "A", CreatedAt: time.Now(), ExpiresAt: until}, "value", change))
 	must(t, s.CreateSession(ctx, "token", Session{TenantID: tn, UserID: "u1", Level: LevelFull, LoginAt: time.Now(), LastSeenAt: time.Now(), ExpireAt: until}))
 	return s
 }
@@ -74,6 +76,13 @@ func TestBackup(t *testing.T) {
 		}
 		if _, err := to.Session(ctx, "token"); !errors.Is(err, ErrNotFound) {
 			t.Error("an old session is valid again")
+		}
+		// What was withdrawn after the backup must not work again.
+		if l, err := to.Links(ctx, "t1", "p"); err != nil || len(l) != 1 || l[0].State != "withdrawn" {
+			t.Error("an old link is open again", l, err)
+		}
+		if l, err := to.Tokens(ctx, "t1"); err != nil || len(l) != 0 {
+			t.Error("an old API token is valid again", l, err)
 		}
 		if yes, err := to.Empty(ctx); yes || err != nil {
 			t.Error("still empty", err)

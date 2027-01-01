@@ -3,14 +3,14 @@
 import { StrictMode, useCallback, useEffect, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { AgentPage, Catalog, Create, Import, Interface, Log, Settings, Status, Users } from "./admin.tsx";
-import { type ApiError, del, get, onLoggedOut, patch, post } from "./api.ts";
+import { type ApiError, del, get, logout, onLoggedOut, patch, put } from "./api.ts";
 import { brand, show } from "./brand.ts";
 import { Device, Devices, Wizard } from "./devices.tsx";
 import { language, languages, pick, setLanguage, t } from "./i18n.ts";
 import { Enrol, Login, SecondFactor, Setup, setupFinished } from "./login.tsx";
 import "./style.css";
 import type { Brand, Factor, Step, User } from "./types.ts";
-import { Err, Guard, Select, Title, useDo, useLoad } from "./ui.tsx";
+import { Err, Field, Form, Guard, Select, Title, isKept, mayLeave, useDo, useLoad } from "./ui.tsx";
 
 type View = { at: "load" } | { at: "setup" } | { at: "login"; again?: boolean } | { at: "factor"; step: Step } | { at: "enrol" } | { at: "in"; me: User };
 
@@ -22,7 +22,12 @@ const theme = (x: string) => {
 function useHash() {
   const [h, setH] = useState(location.hash);
   useEffect(() => {
-    const f = () => setH(location.hash);
+    let now = location.hash;
+    const f = () => {
+      if (location.hash !== now && !mayLeave()) return history.replaceState(null, "", now || "#/");
+      now = location.hash;
+      setH(now);
+    };
     addEventListener("hashchange", f);
     return () => removeEventListener("hashchange", f);
   }, []);
@@ -33,6 +38,7 @@ function App() {
   const [view, setView] = useState<View>({ at: "load" });
   const [lang, setLang] = useState(language());
   const [error, setError] = useState<ApiError>();
+  const leave = useDo();
   const speak = useCallback((l: string) => {
     setLanguage(l);
     document.documentElement.lang = l;
@@ -62,7 +68,8 @@ function App() {
   }, [speak]);
   useEffect(() => {
     speak(pick(navigator.languages));
-    onLoggedOut((again) => setView({ at: "login", again }));
+    // A profile that can't be shown again stays until it is saved.
+    onLoggedOut((again) => { if (again || !isKept()) setView({ at: "login", again }); });
     start();
   }, [start, speak]);
   const next = (s: Step) => (s.complete ? start() : setView(s.must_enrol ? { at: "enrol" } : { at: "factor", step: s }));
@@ -73,8 +80,9 @@ function App() {
       <header>
         <a className="logo" href="#/"><img src={brand().logo || "/logo.svg"} alt="" />{brand().name || "HídVédő"}</a>
         {view.at !== "in" && <select aria-label={t("language")} value={lang} onChange={(e) => speak(e.target.value)}>{Object.entries(languages).map(([k, l]) => <option key={k} value={k}>{l.name}</option>)}</select>}
-        {view.at === "in" && <span className="row"><ThemeButton me={view.me} changed={(me) => setView({ at: "in", me })} /><a className="button" href="#/me" title={t("nav_me")}>{view.me.name}</a><button onClick={() => post("/auth/logout").finally(() => { location.hash = "#/"; setView({ at: "login" }); })}>{t("logout")}</button></span>}
+        {view.at === "in" && <span className="row"><ThemeButton me={view.me} changed={(me) => setView({ at: "in", me })} /><a className="button" href="#/me" title={t("nav_me")}>{view.me.name}</a><button disabled={leave.busy} onClick={() => mayLeave() && leave.run(async () => { await logout(); setView({ at: "login" }); location.hash = "#/"; })}>{t("logout")}</button></span>}
       </header>
+      {view.at === "in" && leave.error && <div className="top err" role="alert">{t("logout_failed")}</div>}
       {error ? <main className="narrow"><Err e={error} /><button onClick={start}>{t("retry")}</button></main>
         : view.at === "load" ? <main><p>{t("load")}</p></main>
         : view.at === "setup" ? <Setup done={next} />
@@ -146,11 +154,33 @@ function Account({ me, changed }: { me: User; changed: () => void }) {
         <div><Select label={t("language")} value={me.language} set={(l) => set({ language: l })} options={Object.entries(languages).map(([k, l]) => [k, l.name])} /></div>
         <div><Select label={t("theme")} value={me.theme} set={(x) => set({ theme: x })} options={["auto", "light", "dark"].map((x) => [x, t("th_" + x)])} /></div>
       </div>
+      {me.sources.includes("local") && <Password />}
       {local && !adding && <div className="card"><h2>{t("f2_mine")}</h2><p className="soft">{t("f2_two")}</p>
         <ul className="list">{factors.data?.map((f) => <li key={f.id}><span><b>{f.name}</b><br /><span className="soft small">{t(f.type === "totp" ? "f2_totp" : "f2_wa")}</span></span><button className="bad" disabled={busy} onClick={() => run(async () => { await del("/me/second-factors/" + f.id); factors.reload(); })}>{t("remove")}</button></li>)}</ul>
         <button onClick={() => setAdding(true)}>{t("add")}</button></div>}
       {adding && <><br /><Enrol done={() => { setAdding(false); factors.reload(); }} /></>}
     </main>
+  );
+}
+
+/** Password changes the own one. All other sessions end then. */
+function Password() {
+  const [now, setNow] = useState("");
+  const [next, setNext] = useState("");
+  const [done, setDone] = useState(false);
+  const { error, busy, run } = useDo();
+  const save = async () => {
+    setDone(false);
+    if (await run(() => put("/me/password", { current_password: now, new_password: next }))) { setNow(""); setNext(""); setDone(true); }
+  };
+  return (
+    <div className="card"><h2>{t("pw_title")}</h2><Form go={save}>
+      <Field label={t("pw_now")} value={now} set={setNow} type="password" auto="current-password" error={error} field="current_password" />
+      <Field label={t("pw_new")} value={next} set={setNext} type="password" auto="new-password" hint={t("pw_hint")} error={error} field="new_password" />
+      <Err e={error} not={["current_password", "new_password"]} />
+      {done && <p className="note" role="status">{t("pw_done")}</p>}
+      <p><button className="main" disabled={busy || !now || !next}>{t("save")}</button></p>
+    </Form></div>
   );
 }
 

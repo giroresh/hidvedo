@@ -18,7 +18,7 @@ info:
     - **Automation:** set your own `external_id` and use `PUT /peers-by-external-id/{external_id}`. Running it twice changes nothing the second time.
     - **Test run:** `?dry_run=true` checks everything and shows the result, but changes nothing.
     - **Two people at once:** send the `ETag` you got as `If-Match`. If someone was faster, you get `412` instead of overwriting their change.
-    - **Repeat safely:** send an `Idempotency-Key` with `POST`. The same key within 24 hours gives the same answer and creates nothing twice. Answers with secrets are never kept for this; a repeat then gives the device without its profile.
+    - **Repeat safely:** use the same request with your own `external_id` again, for example after a timeout. `POST /peers` has no such protection: sent twice, it creates two peers.
     - **Errors** follow RFC 9457. Use `code`, it never changes. `detail` is English help for people.
     - **Secrets** only appear in answers marked with *Contains secrets*. Each access is recorded in the activity log.
     - **Commands** (`PostUp` and similar) can't be set through this API. They would run as root on the WireGuard host.
@@ -77,10 +77,11 @@ paths:
       description: |
         Missing values such as the address are filled in. All values are checked first, so a
         profile with missing parts can't be created.
+
+        Programs should use `PUT /peers-by-external-id/{external_id}` instead. It can be repeated safely.
       security: [{session: []}, {token: ['peers:write']}]
       parameters:
         - {$ref: '#/components/parameters/DryRun'}
-        - {$ref: '#/components/parameters/IdempotencyKey'}
       requestBody:
         required: true
         content:
@@ -237,8 +238,6 @@ paths:
       summary: Replace the key
       description: For lost devices. The old key stops working at once, and open share links are withdrawn.
       security: [{session: []}, {token: ['peers:write']}]
-      parameters:
-        - {$ref: '#/components/parameters/IdempotencyKey'}
       requestBody:
         required: true
         content: {application/json: {schema: {$ref: '#/components/schemas/ReplaceKey'}}}
@@ -851,7 +850,7 @@ paths:
                     required: [drift_id, action]
                     properties:
                       drift_id: {$ref: '#/components/schemas/Id'}
-                      action: {type: string, enum: [take_over, restore, ignore]}
+                      action: {type: string, enum: [take_over, restore]}
       responses:
         '204': {description: Done}
         '409': {$ref: '#/components/responses/Conflict'}
@@ -1053,7 +1052,6 @@ paths:
                 name: {$ref: '#/components/schemas/Name'}
                 role: {$ref: '#/components/schemas/Role'}
                 state: {type: string, enum: [active, locked]}
-                language: {$ref: '#/components/schemas/Language'}
                 area_id: {type: string, maxLength: 128, description: "Name of the person's area in the secret management tool. Profiles there are moved. Our own ID by default"}
       responses:
         '200':
@@ -1318,9 +1316,10 @@ paths:
       operationId: getMe
       tags: [Login]
       summary: Who am I and what may I do
+      security: [{session: []}]
       responses:
         '200':
-          description: User or token of this request
+          description: The user of this session
           content:
             application/json:
               schema:
@@ -1351,6 +1350,29 @@ paths:
         '200':
           description: Changed
           content: {application/json: {schema: {$ref: '#/components/schemas/User'}}}
+        default: {$ref: '#/components/responses/Problem'}
+  /me/password:
+    put:
+      operationId: changePassword
+      tags: [Login]
+      summary: Change my password
+      description: For people with a local account. All other sessions of the person end. `password_elsewhere` means that the login service or LDAP keeps the password.
+      security: [{session: []}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [current_password, new_password]
+              properties:
+                current_password: {type: string}
+                new_password: {type: string, minLength: 12, maxLength: 1024}
+      responses:
+        '204': {description: Changed}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '422': {$ref: '#/components/responses/Invalid'}
         default: {$ref: '#/components/responses/Problem'}
   /me/second-factors:
     get:
@@ -1412,7 +1434,7 @@ paths:
       operationId: deleteSecondFactor
       tags: [Login]
       summary: Remove a second factor
-      description: The last one of an admin can't be removed.
+      description: The last one can't be removed. Only people who log in with a login service need none here.
       security: [{session: []}]
       responses:
         '204': {description: Removed}
@@ -1435,7 +1457,7 @@ paths:
                 required: [finished]
                 properties:
                   finished: {type: boolean}
-                  open_steps: {type: array, description: Only with a session, items: {type: string, enum: [certificate, secret_store, agent, interface]}}
+                  open_steps: {type: array, description: Only with a session, items: {type: string, enum: [secret_store, agent, interface]}}
         default: {$ref: '#/components/responses/Problem'}
   /setup/admin:
     post:
@@ -1787,6 +1809,9 @@ components:
         A token acts for the organisation and not for a person. Whatever its scopes are, it can't change settings
         or accounts of admins, make other tokens, change port, range or key of an interface, or copy its key.
 
+        Requests that give somebody access to existing profiles also need `profiles:read`: creating a share link,
+        adding a member to a group, and giving a peer to another owner, also when its user is removed.
+
   headers:
     ETag: {description: Version of the record for `If-Match`, schema: {type: string}}
 
@@ -1798,7 +1823,6 @@ components:
     Cursor: {name: cursor, in: query, description: '`next_cursor` of the page before', schema: {type: string}}
     DryRun: {name: dry_run, in: query, description: Only check and show the result, schema: {type: boolean, default: false}}
     IfMatch: {name: If-Match, in: header, description: '`ETag` of the version you changed', schema: {type: string}}
-    IdempotencyKey: {name: Idempotency-Key, in: header, description: Your own random value to repeat a request safely, schema: {type: string, maxLength: 100}}
 
   responses:
     JoinCode:
@@ -2168,7 +2192,7 @@ components:
         found_at: {type: string, format: date-time}
         public_key: {type: string}
         name: {type: string}
-        actions: {type: array, description: What can be decided. Empty - only to be solved on the host, items: {type: string, enum: [take_over, restore, ignore]}}
+        actions: {type: array, description: What can be decided. Empty - only to be solved on the host, items: {type: string, enum: [take_over, restore]}}
         detail: {type: string}
     NetworkInput:
       type: object

@@ -111,8 +111,15 @@ func TestPeers(t *testing.T) {
 	}
 
 	at := time.Now().UTC().Truncate(time.Microsecond)
-	must(t, s.Heard(ctx, "t1", "p", at))
+	must(t, s.Heard(ctx, "t1", Peer{ID: "p", PublicKey: "other"}, at.Add(time.Hour))) // from before a new key
+	must(t, s.Heard(ctx, "t1", p, at))
+	must(t, s.Delivered(ctx, "t1", p, at))
+	must(t, s.Delivered(ctx, "t1", p, at.Add(time.Hour)))
+	version := p.Version
 	p, _ = s.Peer(ctx, "t1", "p")
+	if p.Version != version || p.DeliveredAt == nil || !p.DeliveredAt.Equal(at) {
+		t.Error("only the first time counts, and the version stays:", p.Version, p.DeliveredAt)
+	}
 	if p.LastHandshake == nil || !p.LastHandshake.Equal(at) {
 		t.Error(p.LastHandshake)
 	}
@@ -127,11 +134,19 @@ func TestPeers(t *testing.T) {
 		t.Error("new version isn't noticed")
 	}
 	must(t, s.SetAddresses(ctx, "t1", p, []string{"10.0.0.8/32"}, change))
-	must(t, s.SetSecret(ctx, "t1", "p", "NEW"))
-	if v, _ := s.Secret(ctx, "t1", "p"); v != "NEW" {
-		t.Error(v)
+	old := p
+	old.Version--
+	is(t, s.ReplaceKey(ctx, "t1", old, "NEW", change), ErrNotFound)
+	if v, _ := s.Secret(ctx, "t1", "p"); v != "SECRET" {
+		t.Error("the secret of a key that wasn't stored:", v)
 	}
-	must(t, s.SetSecret(ctx, "t1", "p", ""))
+	p.PublicKey, p.DeliveredAt = "P3", nil
+	must(t, s.ReplaceKey(ctx, "t1", p, "NEW", change))
+	p, _ = s.Peer(ctx, "t1", "p")
+	if v, _ := s.Secret(ctx, "t1", "p"); v != "NEW" || p.PublicKey != "P3" || p.DeliveredAt != nil {
+		t.Error(v, p.PublicKey, p.DeliveredAt)
+	}
+	must(t, s.ReplaceKey(ctx, "t1", p, "", change))
 	_, err = s.Secret(ctx, "t1", "p")
 	is(t, err, ErrNotFound)
 

@@ -108,7 +108,7 @@ Opening a profile with its keys is recorded in the activity log. If the last han
 
 ### Needs a new profile
 
-WireGuard apps do not receive settings from the server. If something changes that a device has to know, it needs its new profile: for example a new key or address of the server, or other networks. HídVédő marks these devices, gives the reason. A new key is recognised as soon as the device connects. Other changes are confirmed with **The device has the new profile**.
+WireGuard apps do not receive settings from the server. If something changes that a device has to know, it needs its new profile: for example a new key or address of the server, or other networks. HídVédő marks these devices and gives the reason. A new key is recognised as soon as the device connects. Other changes are confirmed with **The device has the new profile**.
 
 ## If a device does not connect
 
@@ -146,7 +146,8 @@ The WireGuard server must [allow the network](configuration.md#connect-other-net
 **Users** receive a start code from you, valid once and for 7 days. With it they set their password, and then their second factor. If you use a login service or LDAP, accounts are created at the first login.
 
 - **Lock** ends the session and pauses all devices of the person.
-- **Reset second factor** helps if a person has lost all second factors. They register a new one at the next login.
+- **New start code** helps if a person with a local account has lost the password or all second factors. They set both again.
+- **Reset second factor** does the same for accounts from LDAP. The person registers a new one at the next login.
 - **Remove** asks whether the devices are removed or given to someone else.
 
 **Have at least two administrators** with a local account and two second factors each. An administrator who has lost all second factors can only be helped by another administrator.
@@ -154,6 +155,8 @@ The WireGuard server must [allow the network](configuration.md#connect-other-net
 **Groups** are for shared devices, for example those of a team. All members see the devices of the group.
 
 **API tokens** (Users → Programs) are for other programs and for the [terminal](../terminal.md). Choose only the permissions that are needed. A token is valid for one year at most and is shown once.
+
+Some actions open a way to existing profiles. For these, a token also needs the permission to read profiles (`profiles:read`): creating a one-time link, giving a device to another owner, and adding members to a group.
 
 ## WireGuard servers and interfaces
 
@@ -165,7 +168,7 @@ It also shows the firewall rules the server needs, as text. HídVédő does not 
 
 **Changes made outside HídVédő** are shown in the list of peers. For each difference you decide whether to take it over or to restore the previous state. If you do not know who made a change, find out first: an unknown device could be an intruder.
 
-**Stop managing** ends the administration of an interface. The tunnel and its file remain unchanged.
+**Stop managing** ends the administration of an interface. The tunnel and its file remain unchanged. The profiles stored for its devices are deleted.
 
 To connect an additional WireGuard server, see [Further WireGuard servers](configuration.md#further-wireguard-servers).
 
@@ -176,5 +179,5 @@ To connect an additional WireGuard server, see [Further WireGuard servers](confi
 | **Settings** | Storage of profiles and master key, login service, LDAP, name, logo and colour |
 | **Status** | State of the database, secret management tool, agents, certificate and login service, and the version |
 | **Activity log** | Who did what and when. Entries cannot be changed or deleted in HídVédő |
-| **Your name**, top right | Password, second factors, language. Register two second factors, so that you can still log in if one is lost |
+| **Your name**, top right | Password (only for local accounts), second factors, language. Register two second factors, so that you can still log in if one is lost |
 | **API docs** | Description of the API, to try out directly |

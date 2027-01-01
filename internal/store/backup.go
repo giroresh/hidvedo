@@ -204,7 +204,8 @@ func ReadBackup(r io.Reader) (*Backup, error) {
 }
 
 // Restore replaces everything in the database, completely or not at all. An
-// older backup gets its old tables first and is then brought up to date.
+// older backup gets its old tables first and is then brought up to date. API tokens
+// and open links don't come back: they may have been withdrawn after the backup.
 func (s *Store) Restore(ctx context.Context, b *Backup, c Change) error {
 	return s.tx(ctx, func(tx *dbTx) error {
 		for _, t := range slices.Backward(append(tables[:len(tables):len(tables)], "schema_version")) {
@@ -218,7 +219,13 @@ func (s *Store) Restore(ctx context.Context, b *Backup, c Change) error {
 		for _, l := range b.rows {
 			var names []string
 			var values []any
+			if l.Table == "api_token" {
+				continue
+			}
 			for k, v := range l.Row {
+				if l.Table == "share_link" && k == "state" && v == "open" {
+					v = "withdrawn"
+				}
 				names, values = append(names, k), append(values, v)
 			}
 			if _, err := tx.ExecContext(ctx, "INSERT INTO "+l.Table+" ("+strings.Join(names, ", ")+") VALUES (?"+strings.Repeat(", ?", len(names)-1)+")", values...); err != nil {

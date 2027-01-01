@@ -60,4 +60,10 @@ export const when = (at: string | null, now = Date.now()): string => {
   if (a < 129600) return f.format(Math.round(s / 3600), "hour");
   return f.format(Math.round(s / 86400), "day");
 };
+/** localDay is the day here, as date fields want it. In UTC it can be another one. */
+export const localDay = (at: Date | string, plus = 0): string => {
+  const d = new Date(at);
+  d.setDate(d.getDate() + plus);
+  return [d.getFullYear(), d.getMonth() + 1, d.getDate()].map((n) => String(n).padStart(2, "0")).join("-");
+};
 export const date = (at: string) => new Date(at).toLocaleString(current, { dateStyle: "medium", timeStyle: "short" });

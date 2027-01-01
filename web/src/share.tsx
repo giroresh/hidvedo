@@ -18,6 +18,7 @@ type Opened = { name: string; kind: string; profile: string; qr: string | null; 
 
 // The part behind # never reaches a web server by itself.
 const token = location.hash.slice(1);
+addEventListener("hashchange", () => location.reload()); // another link in the same tab
 const apps = "https://www.wireguard.com/install/";
 
 function Share({ known }: { known: () => void }) {

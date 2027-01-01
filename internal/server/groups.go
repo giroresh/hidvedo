@@ -68,6 +68,12 @@ func (s *Server) putGroup(w http.ResponseWriter, r *http.Request, q *request) er
 		if g.ExternalName != "" && g.ExternalName == old.ExternalName {
 			g.Members = old.Members // they come from the login service
 		}
+		joins := g.ExternalName != old.ExternalName || slices.ContainsFunc(in.MemberIDs, func(id string) bool { return !slices.Contains(old.Members, id) })
+		if joins {
+			if err := alsoNeeds(q, "profiles:read"); err != nil {
+				return err
+			}
+		}
 	}
 	if g.ExternalName == "" {
 		slices.Sort(in.MemberIDs)

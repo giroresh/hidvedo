@@ -89,7 +89,8 @@ func (a *Agent) ChangeInterface(ctx context.Context, name string, c InterfaceCha
 
 	text := slices.Clone(old)
 	defer func() { clear(text) }()
-	type step struct{ do, undo func() error }
+	type step struct{ do, undo func(context.Context) error }
+	nothing := func(context.Context) error { return nil }
 	var steps []step
 	wantKey, wantPort := now.PublicKey, now.ListenPort
 	if c.ListenPort != 0 && c.ListenPort != now.ListenPort {
@@ -97,30 +98,54 @@ func (a *Agent) ChangeInterface(ctx context.Context, name string, c InterfaceCha
 			return "", refuse(http.StatusUnprocessableEntity, "port_invalid")
 		}
 		wantPort = c.ListenPort
-		set := func(p int) func() error {
-			return func() error { return a.wg(ctx, "", "set", name, "listen-port", strconv.Itoa(p)) }
+		set := func(p int) func(context.Context) error {
+			return func(ctx context.Context) error { return a.wg(ctx, "", "set", name, "listen-port", strconv.Itoa(p)) }
 		}
 		steps = append(steps, step{set(c.ListenPort), set(now.ListenPort)})
 		text = wgconf.SetInterface(text, "ListenPort", strconv.Itoa(c.ListenPort))
 	}
-	if len(c.Addresses) > 0 && !sameSet(c.Addresses, file.Addresses) {
+	want, have := canonical(c.Addresses), canonical(file.Addresses)
+	var gone []string
+	var addrs []string // of the running interface, before
+	moved := false
+	if len(c.Addresses) > 0 && !sameSet(want, have) {
 		if err := a.checkAddresses(name, c.Addresses, file, now); err != nil {
 			return "", err
 		}
-		ip := func(do, addr string) func() error {
-			return func() error { return a.runIP(ctx, "address", do, addr, "dev", name) }
+		if addrs, err = a.ownAddresses(name); err != nil {
+			return "", err
 		}
-		for _, x := range c.Addresses { // first the new ones, so that there is always one
-			if !slices.Contains(file.Addresses, x) {
-				steps = append(steps, step{ip("replace", x), ip("del", x)})
+		moved = true
+		ip := func(do string, addrs ...string) func(context.Context) error {
+			return func(ctx context.Context) error {
+				for _, x := range addrs {
+					if err := a.runIP(ctx, "address", do, x, "dev", name); err != nil {
+						return err
+					}
+				}
+				return nil
 			}
 		}
-		for _, x := range file.Addresses {
-			if !slices.Contains(c.Addresses, x) {
-				steps = append(steps, step{ip("del", x), ip("replace", x)})
-			}
+		added := slices.DeleteFunc(slices.Clone(want), func(x string) bool { return slices.Contains(have, x) })
+		gone = slices.DeleteFunc(slices.Clone(have), func(x string) bool { return slices.Contains(want, x) })
+		// Linux takes away all other addresses of a range together with the first one.
+		// So they are set once more at the end, and also when going back.
+		again := slices.ContainsFunc(added, func(x string) bool {
+			return slices.ContainsFunc(gone, func(y string) bool { return sameRange(x, y) })
+		})
+		if again {
+			steps = append(steps, step{nothing, ip("replace", gone...)})
 		}
-		text = wgconf.SetInterface(text, "Address", strings.Join(c.Addresses, ", "))
+		for _, x := range added { // first the new ones, so that there is always one
+			steps = append(steps, step{ip("replace", x), ip("del", x)})
+		}
+		for _, x := range gone {
+			steps = append(steps, step{ip("del", x), ip("replace", x)})
+		}
+		if again {
+			steps = append(steps, step{ip("replace", added...), nothing})
+		}
+		text = wgconf.SetInterface(text, "Address", strings.Join(want, ", "))
 	}
 	if c.ReplaceKey {
 		if !file.HasPrivateKey {
@@ -137,8 +162,10 @@ func (a *Agent) ChangeInterface(ctx context.Context, name string, c InterfaceCha
 		}
 		private := base64.StdEncoding.EncodeToString(k.Bytes())
 		wantKey = base64.StdEncoding.EncodeToString(k.PublicKey().Bytes())
-		set := func(key string) func() error {
-			return func() error { return a.wg(ctx, key, "set", name, "private-key", "/dev/stdin") }
+		set := func(key string) func(context.Context) error {
+			return func(ctx context.Context) error {
+				return a.wg(ctx, key, "set", name, "private-key", "/dev/stdin")
+			}
 		}
 		steps = append(steps, step{set(private), set(before)})
 		text = wgconf.SetInterface(text, "PrivateKey", private)
@@ -154,27 +181,126 @@ func (a *Agent) ChangeInterface(ctx context.Context, name string, c InterfaceCha
 		return "", fmt.Errorf("writing the file: %w", err)
 	}
 	for i, s := range steps {
-		if err = s.do(); err == nil && i == len(steps)-1 {
+		if err = s.do(ctx); err == nil && i == len(steps)-1 {
 			var after *wgstate.Interface
 			if after, err = a.state(ctx, name); err == nil && (after.PublicKey != wantKey || after.ListenPort != wantPort) {
 				err = errors.New("WireGuard shows something else than expected after the change")
 			}
+			if err == nil && moved {
+				err = a.checkSet(name, want, gone)
+			}
 		}
 		if err != nil {
-			errs := []error{refuse(http.StatusInternalServerError, "change_undone"), err, replaceFile(path, old)}
+			ctx, cancel := undoTime(ctx)
+			defer cancel()
+			bad := replaceFile(path, old)
+			var notes []error
 			for _, u := range slices.Backward(steps[:i+1]) {
-				errs = append(errs, u.undo())
+				notes = append(notes, u.undo(ctx))
 			}
-			return "", errors.Join(errs...)
+			// A step that never worked can't be taken back either. So the result counts.
+			back, err2 := a.state(ctx, name)
+			if err2 == nil && (back.PublicKey != now.PublicKey || back.ListenPort != now.ListenPort) {
+				err2 = errors.New("WireGuard isn't as before")
+			}
+			if err2 == nil && moved {
+				err2 = a.checkSet(name, addrs, nil)
+			}
+			if bad = errors.Join(bad, err2); bad != nil {
+				bad = errors.Join(append(notes, bad)...)
+				slog.Error("taking a change back failed, please look at the interface", "interface", name, "error", bad)
+			}
+			return "", errors.Join(undone(bad), err, bad)
 		}
 	}
 	slog.Info("interface changed", "interface", name, "port", wantPort, "addresses", c.Addresses, "new_key", c.ReplaceKey, "public_key", wantKey)
 	return wantKey, nil
 }
 
+// undoTime gives a change that failed enough time to go back, also if it failed
+// because its own time was over.
+func undoTime(ctx context.Context) (context.Context, context.CancelFunc) {
+	return context.WithTimeout(context.WithoutCancel(ctx), 15*time.Second)
+}
+
+// undone is the answer after going back. It must not say that all is well if it isn't.
+func undone(bad error) error {
+	if bad != nil {
+		return refuse(http.StatusInternalServerError, "undo_failed")
+	}
+	return refuse(http.StatusInternalServerError, "change_undone")
+}
+
+// canonical writes addresses the way the system shows them: FD00:0::1/64 and
+// fd00::1/64 are the same.
+func canonical(list []string) []string {
+	out := []string{}
+	for _, s := range list {
+		if p, err := netip.ParsePrefix(s); err == nil {
+			s = p.String()
+		} else if x, err := netip.ParseAddr(s); err == nil {
+			s = netip.PrefixFrom(x, x.BitLen()).String()
+		}
+		if !slices.Contains(out, s) {
+			out = append(out, s)
+		}
+	}
+	return out
+}
+
+func sameRange(a, b string) bool {
+	x, err1 := netip.ParsePrefix(a)
+	y, err2 := netip.ParsePrefix(b)
+	return err1 == nil && err2 == nil && x.Masked() == y.Masked()
+}
+
+// checkSet compares the addresses of the interface with what they should be.
+func (a *Agent) checkSet(name string, want, gone []string) error {
+	now, err := a.ownAddresses(name)
+	if err != nil {
+		return err
+	}
+	for _, x := range want {
+		if !slices.Contains(now, x) {
+			return fmt.Errorf("the address %s is missing after the change", x)
+		}
+	}
+	for _, x := range gone {
+		if slices.Contains(now, x) {
+			return fmt.Errorf("the address %s is still there after the change", x)
+		}
+	}
+	return nil
+}
+
+func ownAddresses(name string) (out []string, err error) {
+	i, err := net.InterfaceByName(name)
+	if err != nil {
+		return nil, err
+	}
+	as, err := i.Addrs()
+	if err != nil {
+		return nil, err
+	}
+	for _, a := range as {
+		out = append(out, a.String())
+	}
+	return canonical(out), nil
+}
+
+// ownRange says whether an interface may have this range. Otherwise a wrong or stolen
+// server program could pull the traffic for addresses on the internet into the tunnel.
+// Who really has public addresses in the tunnel names them on the host.
+func (a *Agent) ownRange(p netip.Prefix, before []netip.Prefix) bool {
+	p = p.Masked()
+	return within(p, private) || within(p, prefixes(a.limits.Ranges)) ||
+		slices.ContainsFunc(before, func(o netip.Prefix) bool { return o.Masked() == p }) // it was there already
+}
+
 // checkAddresses makes sure that every device keeps its place and that the range
 // doesn't cover another network of this computer.
 func (a *Agent) checkAddresses(name string, list []string, file wgconf.File, now *wgstate.Interface) error {
+	before := prefixes(file.Addresses)
 	var own []netip.Prefix
 	for _, s := range list {
 		p, err := netip.ParsePrefix(s)
@@ -182,6 +308,9 @@ func (a *Agent) checkAddresses(name string, list []string, file wgconf.File, now
 		if err != nil || p.IsSingleIP() || x.IsLoopback() || x.IsMulticast() || x.IsLinkLocalUnicast() || x.IsUnspecified() || x.Is4In6() ||
 			x.Is4() && p.Bits() < 8 || x.Is6() && p.Bits() < 32 || x == p.Masked().Addr() {
 			return refuse(http.StatusUnprocessableEntity, "address_invalid", "address", s)
+		}
+		if !a.ownRange(p, before) {
+			return refuse(http.StatusForbidden, "range_not_private", "range", p.Masked().String())
 		}
 		if slices.ContainsFunc(own, p.Overlaps) {
 			return refuse(http.StatusUnprocessableEntity, "range_overlaps", "address", s)
@@ -196,12 +325,6 @@ func (a *Agent) checkAddresses(name string, list []string, file wgconf.File, now
 	for _, p := range own {
 		if slices.ContainsFunc(others, p.Overlaps) {
 			return refuse(http.StatusConflict, "range_overlaps", "address", p.String())
-		}
-	}
-	var before []netip.Prefix
-	for _, s := range file.Addresses {
-		if p, err := netip.ParsePrefix(s); err == nil {
-			before = append(before, p)
 		}
 	}
 	check := func(ips []string) error {

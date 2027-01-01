@@ -56,6 +56,7 @@ type Agent struct {
 	debugUntil time.Time
 
 	otherAddresses func(name string) ([]netip.Prefix, error)
+	ownAddresses   func(name string) ([]string, error)
 
 	creatable []string // may be created; managed like the others once they exist
 	startDir  string
@@ -77,7 +78,7 @@ func splitNames(list string) (out []string, err error) {
 
 // New checks the names, separated by commas or spaces.
 func New(names, dir string) (*Agent, error) {
-	a := &Agent{limits: Limits{[]string{}, []string{}, []string{}}, dir: dir, state: wgstate.Read, runWG: runWG, runNFT: runNFT, runIP: runIP, otherAddresses: otherAddresses, control: "/proc/dynamic_debug/control", readLog: readLog, startWait: 20 * time.Second, portFree: portFree}
+	a := &Agent{limits: Limits{[]string{}, []string{}, []string{}}, dir: dir, state: wgstate.Read, runWG: runWG, runNFT: runNFT, runIP: runIP, otherAddresses: otherAddresses, ownAddresses: ownAddresses, control: "/proc/dynamic_debug/control", readLog: readLog, startWait: 20 * time.Second, portFree: portFree}
 	var err error
 	a.names, err = splitNames(names)
 	return a, err

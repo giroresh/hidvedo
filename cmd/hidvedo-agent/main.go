@@ -83,7 +83,7 @@ func run(args []string, out io.Writer) error {
 			return err
 		}
 	}
-	if err := a.Check(); err != nil {
+	if err := a.Check(); err != nil && !guests { // the saved rules name their interfaces themselves
 		return err
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)

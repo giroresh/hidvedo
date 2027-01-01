@@ -353,9 +353,23 @@ func (s *Store) Factors(ctx context.Context, tenant, user string) (out []Factor,
 	return out, rows.Err()
 }
 
-// ConfirmFactor makes a factor count and remembers the code used for it.
-func (s *Store) ConfirmFactor(ctx context.Context, tenant, user, id, secret string, step int64, c Change) error {
+// ConfirmFactor makes a factor count and remembers the code used for it. first is
+// the token of a session that only knows the password. It may only add the very
+// first factor (otherwise ErrConflict), and all others like it end.
+func (s *Store) ConfirmFactor(ctx context.Context, tenant, user, id, secret string, step int64, first string, c Change) error {
 	return s.tx(ctx, func(tx *dbTx) error {
+		if first != "" {
+			var has bool
+			if err := tx.QueryRowContext(ctx, "SELECT EXISTS (SELECT 1 FROM second_factor WHERE tenant_id = ? AND user_id = ? AND confirmed_at IS NOT NULL)", tenant, user).Scan(&has); err != nil {
+				return err
+			}
+			if has {
+				return ErrConflict
+			}
+			if _, err := tx.ExecContext(ctx, "DELETE FROM session WHERE tenant_id = ? AND user_id = ? AND level = ? AND token_hash <> ?", tenant, user, LevelEnrol, ids.Hash(first)); err != nil {
+				return err
+			}
+		}
 		if err := one(tx.ExecContext(ctx, "UPDATE second_factor SET confirmed_at = ?, last_step = ?, secret = ? WHERE tenant_id = ? AND user_id = ? AND id = ? AND confirmed_at IS NULL", micro(time.Now()), step, secret, tenant, user, id)); err != nil {
 			return err
 		}
@@ -465,4 +479,18 @@ func (s *Store) ReplaceSession(ctx context.Context, old, token string, n Session
 func (s *Store) DeleteSession(ctx context.Context, token string) error {
 	_, err := s.db.ExecContext(ctx, "DELETE FROM session WHERE token_hash = ?", ids.Hash(token))
 	return err
+}
+
+// SetPassword replaces the password and ends all other sessions of the person.
+// ErrNotFound: someone else changed it meanwhile.
+func (s *Store) SetPassword(ctx context.Context, tenant, user, old, hash, token string, c Change) error {
+	return s.tx(ctx, func(tx *dbTx) error {
+		if err := one(tx.ExecContext(ctx, "UPDATE identity SET password_hash = ? WHERE tenant_id = ? AND user_id = ? AND source = 'local' AND password_hash = ?", hash, tenant, user, old)); err != nil {
+			return err
+		}
+		if _, err := tx.ExecContext(ctx, "DELETE FROM session WHERE tenant_id = ? AND user_id = ? AND token_hash <> ?", tenant, user, ids.Hash(token)); err != nil {
+			return err
+		}
+		return log(ctx, tx, tenant, c)
+	})
 }

@@ -6,6 +6,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"slices"
 	"strings"
 	"time"
@@ -351,30 +352,43 @@ func (s *Store) CreatePeer(ctx context.Context, tenant string, p Peer, secret st
 // UpdatePeer stores everything that can change. ErrNotFound also means that
 // someone else was faster (p.Version is old).
 func (s *Store) UpdatePeer(ctx context.Context, tenant string, p Peer, c *Change) error {
+	return conflict(s.tx(ctx, func(tx *dbTx) error { return updatePeer(ctx, tx, tenant, p, c) }))
+}
+
+// ReplaceKey stores a device with its new key and the secret that belongs to it,
+// both or nothing.
+func (s *Store) ReplaceKey(ctx context.Context, tenant string, p Peer, secret string, c Change) error {
 	return conflict(s.tx(ctx, func(tx *dbTx) error {
-		// With another key, a link must not hand out the new one to whoever has the old link.
-		if _, err := tx.ExecContext(ctx, "UPDATE share_link SET state = 'withdrawn' WHERE tenant_id = ? AND peer_id = ? AND state = 'open' AND NOT EXISTS (SELECT 1 FROM peer WHERE tenant_id = ? AND id = ? AND public_key = ?)", tenant, p.ID, tenant, p.ID, p.PublicKey); err != nil {
+		if err := updatePeer(ctx, tx, tenant, p, &c); err != nil {
 			return err
 		}
-		if err := one(tx.ExecContext(ctx, `UPDATE peer SET name = ?, owner_id = ?, external_id = ?, public_key = ?, key_origin = ?, state = ?, paused_by = ?, keepalive = ?, access_mode = ?, expires_at = ?,
-			last_handshake = ?, secret_place = ?, secret_path = ?, profile_version = ?, confirmed_version = ?, profile_hash = ?, profile_reasons = ?, delivered_at = ?, confirmed_at = ?, one_way = ?, enforce = ?, version = version + 1
-			WHERE tenant_id = ? AND id = ? AND version = ?`,
-			p.Name, null(p.OwnerID), null(p.ExternalID), p.PublicKey, p.KeyOrigin, p.State, p.PausedBy, p.Keepalive, p.AccessMode, nullTime(p.ExpiresAt),
-			nullTime(p.LastHandshake), p.SecretPlace, p.SecretPath, p.ProfileVersion, p.ConfirmedVersion, p.ProfileHash, toJSON(p.ProfileReasons), nullTime(p.DeliveredAt), nullTime(p.ConfirmedAt), p.OneWay, p.Enforce,
-			tenant, p.ID, p.Version)); err != nil {
-			return err
-		}
-		if err := setPeerGroup(ctx, tx, tenant, p); err != nil {
-			return err
-		}
-		if err := insertAccess(ctx, tx, tenant, p); err != nil {
-			return err
-		}
-		if c == nil {
-			return nil
-		}
-		return log(ctx, tx, tenant, *c)
+		return putSecret(ctx, tx, tenant, p.ID, secret)
 	}))
+}
+
+func updatePeer(ctx context.Context, tx *dbTx, tenant string, p Peer, c *Change) error {
+	// With another key, a link must not hand out the new one to whoever has the old link.
+	if _, err := tx.ExecContext(ctx, "UPDATE share_link SET state = 'withdrawn' WHERE tenant_id = ? AND peer_id = ? AND state = 'open' AND NOT EXISTS (SELECT 1 FROM peer WHERE tenant_id = ? AND id = ? AND public_key = ?)", tenant, p.ID, tenant, p.ID, p.PublicKey); err != nil {
+		return err
+	}
+	if err := one(tx.ExecContext(ctx, `UPDATE peer SET name = ?, owner_id = ?, external_id = ?, public_key = ?, key_origin = ?, state = ?, paused_by = ?, keepalive = ?, access_mode = ?, expires_at = ?,
+			last_handshake = ?, secret_place = ?, secret_path = ?, profile_version = ?, confirmed_version = ?, profile_hash = ?, profile_reasons = ?, delivered_at = CASE WHEN public_key = ? THEN COALESCE(?, delivered_at) ELSE ? END, confirmed_at = ?, one_way = ?, enforce = ?, version = version + 1
+			WHERE tenant_id = ? AND id = ? AND version = ?`,
+		p.Name, null(p.OwnerID), null(p.ExternalID), p.PublicKey, p.KeyOrigin, p.State, p.PausedBy, p.Keepalive, p.AccessMode, nullTime(p.ExpiresAt),
+		nullTime(p.LastHandshake), p.SecretPlace, p.SecretPath, p.ProfileVersion, p.ConfirmedVersion, p.ProfileHash, toJSON(p.ProfileReasons), p.PublicKey, nullTime(p.DeliveredAt), nullTime(p.DeliveredAt), nullTime(p.ConfirmedAt), p.OneWay, p.Enforce,
+		tenant, p.ID, p.Version)); err != nil {
+		return err
+	}
+	if err := setPeerGroup(ctx, tx, tenant, p); err != nil {
+		return err
+	}
+	if err := insertAccess(ctx, tx, tenant, p); err != nil {
+		return err
+	}
+	if c == nil {
+		return nil
+	}
+	return log(ctx, tx, tenant, *c)
 }
 
 // SetAddresses takes over the addresses that a device has on the host.
@@ -395,14 +409,38 @@ func (s *Store) SetAddresses(ctx context.Context, tenant string, p Peer, address
 	}))
 }
 
-// SetSecret replaces the encrypted secret of a device; empty: it is gone.
-func (s *Store) SetSecret(ctx context.Context, tenant, peer, secret string) error {
-	return s.tx(ctx, func(tx *dbTx) error { return putSecret(ctx, tx, tenant, peer, secret) })
-}
+// The next three are noted while others may be changing the device. They only count
+// for the key that p has, and they leave its version alone: otherwise a change that
+// is already in WireGuard couldn't be stored any more.
 
 // Heard notes the time of the last handshake.
-func (s *Store) Heard(ctx context.Context, tenant, id string, at time.Time) error {
-	return one(s.db.ExecContext(ctx, "UPDATE peer SET last_handshake = ? WHERE tenant_id = ? AND id = ?", micro(at), tenant, id))
+func (s *Store) Heard(ctx context.Context, tenant string, p Peer, at time.Time) error {
+	_, err := s.db.ExecContext(ctx, "UPDATE peer SET last_handshake = ? WHERE tenant_id = ? AND id = ? AND public_key = ?", micro(at), tenant, p.ID, p.PublicKey)
+	return err
+}
+
+// Connected notes that a device uses its present profile. c only counts for a
+// device that was waiting, and only once.
+func (s *Store) Connected(ctx context.Context, tenant string, p Peer, at, now time.Time, c Change) error {
+	return s.tx(ctx, func(tx *dbTx) error {
+		err := one(tx.ExecContext(ctx, "UPDATE peer SET state = 'active', last_handshake = ?, confirmed_version = profile_version, confirmed_at = ?, profile_reasons = '[]' WHERE tenant_id = ? AND id = ? AND public_key = ? AND state = 'waiting' AND profile_version = ?",
+			micro(at), micro(now), tenant, p.ID, p.PublicKey, p.ProfileVersion))
+		if err == nil {
+			return log(ctx, tx, tenant, c)
+		}
+		if !errors.Is(err, ErrNotFound) {
+			return err
+		}
+		// An imported device that connects again has the new key or port of the server.
+		_, err = tx.ExecContext(ctx, "UPDATE peer SET last_handshake = ?, profile_reasons = '[]' WHERE tenant_id = ? AND id = ? AND public_key = ? AND state <> 'waiting' AND profile_version = 0", micro(at), tenant, p.ID, p.PublicKey)
+		return err
+	})
+}
+
+// Delivered notes when a profile was opened for the first time.
+func (s *Store) Delivered(ctx context.Context, tenant string, p Peer, at time.Time) error {
+	_, err := s.db.ExecContext(ctx, "UPDATE peer SET delivered_at = ? WHERE tenant_id = ? AND id = ? AND public_key = ? AND delivered_at IS NULL", micro(at), tenant, p.ID, p.PublicKey)
+	return err
 }
 
 // Secret returns the encrypted secret of a device.

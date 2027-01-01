@@ -50,7 +50,7 @@ cd "$(dirname "$0")/.."
 T=$(mktemp -d); mkdir "$T"/{conf,data,keys,state,portal}; chmod 700 "$T"/*
 # unshare itself ignores a normal kill, so end what runs inside.
 case "${SCRIPT:-}" in e2e-servers.mjs) P=878; export CHROME_PORT=9335;; e2e-tui.mjs) P=877; export NODE_TLS_REJECT_UNAUTHORIZED=0 NODE_NO_WARNINGS=1;; *) P=879;; esac # so that all can run at the same time
-S=; A=; D=; F=; trap 'kill $S $D $(pgrep -P "${A:-0}") $(pgrep -P "${F:-0}") 2>/dev/null || true; wait 2>/dev/null || true; rm -rf "$T"' EXIT
+S=; A=; D=; F=; trap 'kill $S $D ${A:+$(pgrep -P "$A")} ${F:+$(pgrep -P "$F")} 2>/dev/null || true; wait 2>/dev/null || true; rm -rf "$T"' EXIT
 CGO_ENABLED=0 go build -o "$T/" ./cmd/hidvedo ./cmd/hidvedo-agent ./cmd/hidvedo-portal ./cmd/hidvedo-tui
 unshare -rnm --kill-child "$PWD/test/e2e.sh" inside "$T" 2>"$T/agent.log" & A=$!
 unshare -rnm --kill-child "$PWD/test/e2e.sh" far "$T" 2>"$T/far.log" & F=$!

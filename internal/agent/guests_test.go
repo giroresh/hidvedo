@@ -22,7 +22,7 @@ type fakeNFT struct {
 
 func (f *fakeNFT) run(_ context.Context, rules string) error {
 	if strings.HasPrefix(rules, "list") {
-		if !strings.Contains(f.rules, "chain from_guests") {
+		if !strings.Contains(f.rules, "chain "+strings.Fields(rules)[4]+" ") {
 			return errors.New("no such chain")
 		}
 		return nil

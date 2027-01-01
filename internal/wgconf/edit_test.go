@@ -136,3 +136,36 @@ func TestSetInterface(t *testing.T) {
 		}
 	}
 }
+
+// Editing by hand can leave a peer in the file twice.
+func TestPeerTwice(t *testing.T) {
+	twice := Add([]byte(three), "Anna again", Settings{PublicKey: key('a'), AllowedIPs: []string{"10.0.0.9/32"}})
+	out, err := Remove(twice, key('a'))
+	if err != nil || strings.Contains(string(out), key('a')) || !strings.Contains(string(out), key('b')) || !strings.Contains(string(out), key('c')) {
+		t.Errorf("%s %v", out, err)
+	}
+	if _, _, err := Pause(twice, key('a')); !errors.Is(err, ErrTwice) {
+		t.Error(err)
+	}
+	paused, _, err := Pause([]byte(three), key('a'))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := PausedIPs(paused, key('a')); !slices.Equal(got, []string{"10.0.0.2/32", "10.0.0.3/32"}) {
+		t.Error(got)
+	}
+	both := Add(paused, "", Settings{PublicKey: key('a'), AllowedIPs: []string{"10.0.0.9/32"}})
+	if _, _, err := Resume(both, key('a')); !errors.Is(err, ErrTwice) {
+		t.Error(err)
+	}
+	if out, err := Remove(both, key('a')); err != nil || strings.Contains(string(out), key('a')) {
+		t.Errorf("%s %v", out, err)
+	}
+}
+
+func TestKeyOnOneLine(t *testing.T) {
+	k := key('a')
+	if !ValidKey(k) || ValidKey(k[:10]+"\n"+k[10:]) || ValidKey(k+"\n") {
+		t.Error("line breaks in a key")
+	}
+}

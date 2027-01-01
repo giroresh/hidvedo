@@ -19,6 +19,25 @@
     quiet: true
   when: not ansible_check_mode
 
+- name: Connection, where to?
+  ansible.builtin.slurp:
+    path: /var/lib/hidvedo-link/link.json
+  register: hidvedo_link_file
+  no_log: true # it has the own key
+  when: hidvedo_link.stat.exists
+
+- name: Connection, compare the address
+  ansible.builtin.set_fact:
+    hidvedo_joined: "{{ hidvedo_link.stat.exists and (hidvedo_link_file.content | b64decode | from_json).address == hidvedo_join_address }}"
+  no_log: true
+
+- name: Connection, stop if it joined somewhere else and there is no new code
+  ansible.builtin.assert:
+    that: hidvedo_joined or hidvedo_join_code | length > 0
+    fail_msg: This server joined HídVédő at another address. Make a new code in the page and set hidvedo_join_code.
+    quiet: true
+  when: hidvedo_link.stat.exists
+
 # A code that was used already doesn't work again. That is fine if we are a member.
 - name: Connection, join
   ansible.builtin.command:
@@ -27,6 +46,11 @@
   no_log: true
   register: hidvedo_join
   changed_when: hidvedo_join.rc == 0
-  failed_when: hidvedo_join.rc != 0 and not hidvedo_link.stat.exists
+  failed_when: hidvedo_join.rc != 0 and not hidvedo_joined
   when: hidvedo_join_code | length > 0 and not ansible_check_mode
   notify: Restart the connection
+
+- name: Connection, tell that the code wasn't used
+  ansible.builtin.debug:
+    msg: The code wasn't accepted, so the existing connection stays. If you only ran the role again, all is well. Remove hidvedo_join_code then.
+  when: hidvedo_join is not skipped and (hidvedo_join.rc | default(0)) != 0

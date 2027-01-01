@@ -55,7 +55,7 @@ var plainWord = regexp.MustCompile(`^[A-Za-z]{1,30}$`)
 // ValidKey says whether s is a WireGuard key in its usual form.
 func ValidKey(s string) bool {
 	b, err := base64.StdEncoding.Strict().DecodeString(s)
-	return err == nil && len(b) == 32
+	return err == nil && len(b) == 32 && len(s) == 44 // the decoder skips line breaks
 }
 
 // NormalizeRange brings an address or range into the form WireGuard shows.

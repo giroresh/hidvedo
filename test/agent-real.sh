@@ -11,6 +11,7 @@ if [ "${1:-}" != inside ]; then
   exit
 fi
 T=$2; cd "$T"; umask 077
+trap 'kill $(jobs -p) 2>/dev/null || true' EXIT
 fail() { echo "FAIL: $1"; exit 1; }
 ok() { echo "ok    $1"; }
 has() { grep -qF -- "$2" <<<"$1" || { echo "$1"; fail "$3"; }; ok "$3"; }
@@ -105,6 +106,33 @@ curl -s -m 1 http://10.0.0.1:8081/ | grep -q hello && ok "others aren't touched"
 nft flush ruleset; reach 8081 && has "$(curl -sS -m 5 --unix-socket g http://a/v1/interfaces)" '"restricted":[]' "somebody emptied the firewall: the agent sees it"
 guests "$only" >/dev/null; ! reach 8081 && ok "the next check brings the rules back" || fail "rules came back"
 nft flush ruleset; ./hidvedo-agent guests -dir "$T" && reach 8080 && ! reach 8081 && ok "the rules are there at the start of the computer" || fail "rules at boot"
+# At the start, the agent may not know an interface, for example one that was created.
+nft flush ruleset; HIDVEDO_AGENT_INTERFACES= ./hidvedo-agent guests -dir "$T" && ! reach 8081 && ok "also those of an interface it doesn't look after then" || fail "rules at boot without the name"
+nft flush ruleset; printf 'add table inet hidvedo\nadd chain inet hidvedo from_guests\n' | nft -f -
+has "$(curl -sS -m 5 --unix-socket g http://a/v1/interfaces)" '"restricted":[]' "other rules in our table: the agent sees it"
+guests "$only" >/dev/null; ! reach 8081 && ok "and repairs them" || fail "rules repaired"
+
+# An open connection ends when access is taken away.
+cat >talk.py <<'EOF'
+import socket, sys, time, os
+if sys.argv[1] == "serve":
+    l = socket.create_server(("10.0.0.1", 8090)); c, _ = l.accept()
+    while d := c.recv(10): c.sendall(d)
+else:
+    c = socket.create_connection(("10.0.0.1", 8090), 3); c.settimeout(3)
+    c.sendall(b"a"); c.recv(10); open("open", "w").close()
+    while not os.path.exists("go"): time.sleep(.05)
+    try: c.sendall(b"b"); print("still open" if c.recv(10) else "closed")
+    except OSError: print("ended")
+EOF
+guests '{"addresses":["10.0.0.2/32"],"allow":[{"to":"10.0.0.1/32","protocol":"tcp","port":8090}]}' >/dev/null
+python3 talk.py serve & TALK=$!
+sleep .5; ip netns exec phone python3 talk.py >talked x & TALK2=$!
+for _ in $(seq 50); do [ -e open ] && break; sleep .1; done
+[ -e open ] || fail "open connection"
+guests "$only" >/dev/null; touch go; wait $TALK2
+has "$(cat talked)" ended "an open connection ends when access is taken away"
+{ kill $TALK; wait $TALK; } 2>/dev/null || true
 nft add table inet mine; guests "" >/dev/null; reach 8081 && nft list tables | grep -q "inet mine" && ! nft list tables | grep -q hidvedo && ok "without guests, our table is gone and others stay" || fail "table removed"
 { kill $W1 $W2 $P; wait $W1 $W2 $P; } 2>/dev/null || true
 unset HIDVEDO_AGENT_ALLOW_GUESTS HIDVEDO_AGENT_STATE_DIR HIDVEDO_AGENT_INTERFACES
@@ -145,7 +173,12 @@ sed -i "s#^PostUp.*#PrivateKey = $(cat server.key)#" wgt0.conf
 systemd-socket-activate -E HIDVEDO_AGENT_INTERFACES=wgt0 -E HIDVEDO_AGENT_ALLOW_INTERFACE=yes -E "HIDVEDO_AGENT_STATE_DIR=$T/state" -l "$T/i" ./hidvedo-agent -dir "$T" 2>iface.log & P=$!
 for _ in $(seq 30); do [ -S i ] && break; sleep .1; done
 settings() { curl -sS -m 5 --unix-socket i -d "{\"file_hash\":\"$(sha256sum <wgt0.conf | cut -d' ' -f1)\",$1}" http://a/v1/interfaces/wgt0/settings; }
-has "$(settings '"addresses":["192.0.2.9/24","10.0.0.1/24"]')" range_overlaps "a range that covers another network is refused"
+has "$(settings '"addresses":["192.0.2.9/24","10.0.0.1/24"]')" range_not_private "a public range is refused"
+ip addr add 192.168.50.1/24 dev v0
+has "$(settings '"addresses":["192.168.50.9/24","10.0.0.1/24"]')" range_overlaps "a range that covers another network is refused"
+has "$(settings '"addresses":["10.0.0.9/24"]')" public_key "another address of the same range"
+[ "$(ip -4 -o addr show dev wgt0 | awk '{print $4}')" = 10.0.0.9/24 ] && ok "the interface has exactly the new one" || fail "address: $(ip -4 -o addr show dev wgt0)"
+has "$(settings '"addresses":["10.0.0.1/24"]')" public_key "and back"
 has "$(settings '"addresses":["10.9.0.1/24"]')" range_in_use "a range with devices can't be taken away"
 out=$(settings '"listen_port":52000,"addresses":["10.0.0.1/24","fd00:7::1/64"],"replace_key":true')
 [ "$(wg show wgt0 listen-port)" = 52000 ] && ip -6 addr show dev wgt0 | grep -q fd00:7::1/64 && ip addr show dev wgt0 | grep -q 10.0.0.1/24 && ok "port and second range are there" || fail "port and range: $out"

@@ -107,6 +107,9 @@ func (h *handover) open(what string) tea.Cmd {
 	})
 }
 
+// unsaved says whether the only copy of a profile would be lost.
+func (h *handover) unsaved() bool { return h.once && !h.saved && !h.conn.Connected }
+
 func (h *handover) keys() []string {
 	a := h.a
 	return []string{"c", a.T("show_qr"), "t", a.T("tu_h_text"), "f", a.T("tu_h_file"), "esc", a.T("tu_h_back")}
@@ -120,7 +123,7 @@ func (h *handover) update(m tea.Msg) tea.Cmd {
 			h.show = ""
 			return nil
 		}
-		if h.once && !h.saved && !h.conn.Connected {
+		if h.unsaved() {
 			return h.a.open(&sure{a: h.a, what: h.a.T("done"), of: h.p.Name, why: h.a.T("once"), do: h.a.back})
 		}
 		return h.a.back()
@@ -159,7 +162,9 @@ func (h *handover) save() {
 	f, err := os.OpenFile(name, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
 	if err == nil {
 		_, err = f.WriteString(h.text)
-		err = errors.Join(err, f.Close())
+		if err = errors.Join(err, f.Close()); err != nil {
+			os.Remove(name) // half a profile would only be in the way of the next try
+		}
 	}
 	switch {
 	case errors.Is(err, fs.ErrExist):

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MPL-2.0
 // The clicks of test/e2e.sh.
 import fs from "node:fs";
-import { T, setupCode, base, count, check, errors, foreign, t, sleep, end, cd, ev, body, until, sees, J, find, press, field, fill, choose, go, shot, unfold, inside, totp, connect, ping } from "./browser.mjs";
+import { T, setupCode, base, count, check, errors, foreign, dialogs, t, sleep, end, cd, ev, body, until, sees, J, find, press, field, fill, choose, go, shot, unfold, inside, totp, connect, ping } from "./browser.mjs";
 
 await cd("Emulation.setUserAgentOverride", { userAgent: await ev("navigator.userAgent"), acceptLanguage: "en" });
 
@@ -136,8 +136,16 @@ await go("#/"); await press("Office", "a"); await sees(t("not_held_net")); await
 await go("#/settings"); await unfold(t("s_card")); await until(() => ev(`!!${find(".opt b", t("s_none"))}`)); await choose(t("s_none")); await press(t("save"), "button"); await sees(t("s_saved"));
 await go("#/new"); await choose(t("computer")); await fill(t("name"), "Laptop"); await press(t("next")); await choose(t("all")); await press(t("next")); await sees(t("k_browser")); await sleep(300); await press(t("next"));
 await sees(t("once"), "profile is shown only once"); const own = await ev(`document.querySelector("pre").innerText + "\\n"`); await shot("once");
+dialogs.yes = false; dialogs.seen.length = 0; await go("#/"); await sees(t("once"), "leaving asks first, and the only copy stays"); await ev(`${find("button", t("logout"))}.click()`); await sleep(200);
+check(dialogs.seen.length === 2 && dialogs.seen.every((x) => x === t("once_leave")) && (await ev("location.hash")) === "#/new", "logging out asks too", J(dialogs.seen)); dialogs.yes = true;
 connect(own); check(ping(), "real WireGuard connects with the key from the browser");
+await sees("Connected. First contact at", "the page sees it", 9000); dialogs.seen.length = 0; await go("#/"); check(!dialogs.seen.length, "once it is connected, nobody asks");
 check(!fs.readFileSync(`${T}/data/hidvedo.db`).includes(/PrivateKey = (.*)/.exec(own)[1]), "that key is nowhere in the database");
+
+// ---- access to a whole network
+const nets = await ev(`fetch("/api/v1/networks").then((r) => r.json())`), office = nets.find((n) => n.range === "192.168.50.0/24");
+await press("Laptop", "a"); await press(t("edit")); await choose(t("selected")); await sees(t("reach_nets")); await choose(office.name); await choose(t("all")); await choose(t("selected")); await shot("reach-network"); await press(t("save"));
+check(await until(() => ev(`fetch("/api/v1/peers").then((r) => r.json()).then((j) => j.items.find((p) => p.name === "Laptop").access.network_ids?.[0] === ${J(office.id)})`)), "a device gets access to another network");
 
 // ---- every view in every language on a phone
 const views = ["", "new", "import", "reach", "users", "agent", "status", "settings", "log", "me", "device/" + (await ev(`fetch("/api/v1/peers").then((r) => r.json()).then((j) => j.items[0].id)`)), "interface/" + (await ev(`fetch("/api/v1/interfaces").then((r) => r.json()).then((j) => j[0].id)`))];
@@ -171,7 +179,9 @@ await sees(t("mine"), "start code works"); await sees("<b>Éva</b> phone", "sees
 await go("#/users"); check(!(await body()).includes("anna"), "no way to the users"); check((await ev(`fetch("/api/v1/users").then((r) => r.status)`)) === 403, "also not through the API"); check(/Secure|httpOnly/i.test(JSON.stringify((await cd("Network.getCookies")).cookies)) && !(await ev("document.cookie")), "scripts can't read the login cookie");
 const { authenticatorId } = await cd("WebAuthn.addVirtualAuthenticator", { options: { protocol: "ctap2", transport: "internal", hasResidentKey: true, hasUserVerification: true, isUserVerified: true, automaticPresenceSimulation: true } });
 await go("#/me"); await press(t("add")); await sleep(300); await choose(t("f2_wa")); await press(t("next")); await until(() => ev(`document.querySelectorAll(".list li").length === 2`)); check((await cd("WebAuthn.getCredentials", { authenticatorId })).credentials?.length === 1, "passkey added");
-await press(t("logout")); await fill(t("name"), "béla"); await fill(t("password"), "another long password"); await press(t("login")); await press(t("f2_key")); await sees(t("mine"), "login with the passkey");
+await fill(t("pw_now"), "wrong"); await fill(t("pw_new"), "a third long password"); await press(t("save")); await sees(t("e_password_wrong")); await fill(t("pw_now"), "another long password"); await press(t("save")); await sees(t("pw_done"), "own password changed"); await shot("password");
+await ev(`window.realFetch = fetch; window.fetch = (u, ...a) => String(u).endsWith("/auth/logout") ? Promise.reject(new TypeError("offline")) : realFetch(u, ...a)`); await press(t("logout")); await sees(t("logout_failed"), "a failed logout is told"); await ev(`window.fetch = realFetch`);
+await press(t("logout")); await fill(t("name"), "béla"); await fill(t("password"), "a third long password"); await press(t("login")); await press(t("f2_key")); await sees(t("mine"), "login with the passkey");
 
 // ---- the description for other programs
 await cd("Page.navigate", { url: base + "/api/docs" }); await sees("/peers/{peer_id}/pause", "Swagger page", 15000); await shot("swagger");

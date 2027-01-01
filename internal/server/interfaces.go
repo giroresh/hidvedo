@@ -5,6 +5,8 @@ package server
 import (
 	"context"
 	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -86,6 +88,13 @@ func (s *Server) iface(r *http.Request) (store.Interface, error) {
 	return i, orNotFound(err)
 }
 
+// interfaceTag changes with everything that is stored about an interface.
+func interfaceTag(i store.Interface) string {
+	b, _ := json.Marshal(i)
+	h := sha256.Sum256(b)
+	return `"` + hex.EncodeToString(h[:12]) + `"`
+}
+
 func (s *Server) getInterface(w http.ResponseWriter, r *http.Request, _ *request) error {
 	i, err := s.iface(r)
 	if err != nil {
@@ -95,6 +104,7 @@ func (s *Server) getInterface(w http.ResponseWriter, r *http.Request, _ *request
 	if err != nil {
 		return err
 	}
+	w.Header().Set("ETag", interfaceTag(i))
 	return reply(w, r, http.StatusOK, o)
 }
 
@@ -171,6 +181,9 @@ func (s *Server) updateInterface(w http.ResponseWriter, r *http.Request, q *requ
 	if err != nil {
 		return err
 	}
+	if m := r.Header.Get("If-Match"); m != "" && m != interfaceTag(i) {
+		return outdated
+	}
 	old := i
 	x := agent.InterfaceChange{ReplaceKey: in.ReplaceKey}
 	if in.ListenPort != nil && *in.ListenPort != i.ListenPort {
@@ -221,6 +234,7 @@ func (s *Server) updateInterface(w http.ResponseWriter, r *http.Request, q *requ
 			return err
 		}
 		i.PublicKey = old.PublicKey
+		w.Header().Set("ETag", interfaceTag(old))
 		return s.replyInterface(ctx, w, r, i, list, warnings)
 	}
 	if host {
@@ -243,6 +257,10 @@ func (s *Server) updateInterface(w http.ResponseWriter, r *http.Request, q *requ
 		warnings = append(warnings, note("key_copy_outdated", nil))
 	}
 	s.soon()
+	if i, err = s.Store.Interface(ctx, s.Tenant.ID, i.ID); err != nil {
+		return err
+	}
+	w.Header().Set("ETag", interfaceTag(i))
 	return s.replyInterface(ctx, w, r, i, list, warnings)
 }
 

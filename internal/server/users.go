@@ -119,12 +119,11 @@ func (s *Server) start(w http.ResponseWriter, r *http.Request, q *request) error
 	if len(key) > 1000 {
 		return problem{Status: http.StatusForbidden, Code: "start_code_wrong"}
 	}
+	if !password.Acceptable(in.Password) { // before the code, so nothing was guessed
+		return badPassword("password", in.Password)
+	}
 	if err := s.attempt(q, key); err != nil {
 		return err
-	}
-	if !password.Acceptable(in.Password) {
-		s.succeeded(q, key) // nothing was guessed
-		return invalid("password", "too_short")
 	}
 	hash, err := password.Hash(r.Context(), in.Password)
 	if err != nil {
@@ -173,13 +172,14 @@ func (s *Server) updateUser(w http.ResponseWriter, r *http.Request, q *request) 
 		if err := checkName("name", *in.Name); err != nil {
 			return err
 		}
-		u.Name = strings.TrimSpace(*in.Name)
 	}
 	if in.Role != nil {
 		if err := checkRole(*in.Role); err != nil {
 			return err
 		}
-		u.Role = *in.Role
+	}
+	if in.State != nil && *in.State != "active" && *in.State != "locked" {
+		return invalid("state", "not_one_of")
 	}
 	if in.Area != nil {
 		if err := s.moveArea(ctx, u, *in.Area, by(q.user, q, "user.area", u.ID)); err != nil {
@@ -189,11 +189,14 @@ func (s *Server) updateUser(w http.ResponseWriter, r *http.Request, q *request) 
 			return err
 		}
 	}
+	if in.Name != nil {
+		u.Name = strings.TrimSpace(*in.Name)
+	}
+	if in.Role != nil {
+		u.Role = *in.Role
+	}
 	locked := false
 	if in.State != nil {
-		if *in.State != "active" && *in.State != "locked" {
-			return invalid("state", "not_one_of")
-		}
 		locked = *in.State == "locked" && u.State != "locked"
 		u.State = *in.State
 	}
@@ -291,6 +294,9 @@ func (s *Server) deleteUser(w http.ResponseWriter, r *http.Request, q *request) 
 	switch v.Get("peers") {
 	case "delete":
 	case "transfer":
+		if err := alsoNeeds(q, "profiles:read"); err != nil { // the new owner can open them
+			return err
+		}
 		to = v.Get("transfer_to")
 		if err := s.setOwner(ctx, &store.Peer{}, &ownerOut{"user", to}); err != nil {
 			return err

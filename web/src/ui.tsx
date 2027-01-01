@@ -2,12 +2,12 @@
 
 import qrcode from "qrcode-generator";
 import { Component, type FormEvent, type ReactNode, useCallback, useEffect, useId, useRef, useState } from "react";
-import { ApiError, get, loginAgain } from "./api.ts";
-import { explain, t } from "./i18n.ts";
+import { ApiError, all, get, loginAgain } from "./api.ts";
+import { explain, has, t } from "./i18n.ts";
 import type { Host, Iface } from "./types.ts";
 
 /** useLoad loads something, again every few seconds if wanted. */
-export function useLoad<T>(path: string | null, every = 0) {
+export function useLoad<T>(path: string | null, every = 0, how: (path: string) => Promise<unknown> = get) {
   const [data, setData] = useState<T>();
   const [error, setError] = useState<ApiError>();
   const [turn, setTurn] = useState(0);
@@ -17,13 +17,13 @@ export function useLoad<T>(path: string | null, every = 0) {
     let timer = 0;
     const load = async () => {
       try {
-        const d = await get<T>(path);
+        const d = (await how(path)) as T;
         if (!gone) {
           setData(d);
           setError(undefined);
         }
       } catch (e) {
-        if (!gone) setError(e as ApiError);
+        if (!gone) setError(e instanceof ApiError ? e : new ApiError(0, { code: "internal_error" }));
       }
       // Not in the background: that would keep the session alive for ever.
       if (!gone && every) timer = window.setTimeout(() => (document.hidden ? wait() : load()), every);
@@ -36,9 +36,30 @@ export function useLoad<T>(path: string | null, every = 0) {
       gone = true;
       clearTimeout(timer);
     };
-  }, [path, every, turn]);
+  }, [path, every, turn, how]);
   return { data, error, reload: useCallback(() => setTurn((n) => n + 1), []) };
 }
+
+/** useAll loads a whole list, however long it is. */
+export const useAll = <T,>(path: string | null) => useLoad<T[]>(path, 0, all);
+
+let kept = false;
+/** useKeep asks before people leave something that can't be shown again. */
+export function useKeep(on: boolean) {
+  useEffect(() => {
+    if (!on) return;
+    kept = true;
+    const warn = (e: BeforeUnloadEvent) => e.preventDefault();
+    addEventListener("beforeunload", warn);
+    return () => {
+      kept = false;
+      removeEventListener("beforeunload", warn);
+    };
+  }, [on]);
+}
+export const isKept = () => kept;
+/** mayLeave asks, if there is something to lose. */
+export const mayLeave = () => !kept || confirm(t("once_leave"));
 
 /** useDo runs an action and keeps its error. */
 export function useDo() {
@@ -62,14 +83,20 @@ export function useDo() {
   return { error, setError, busy, run };
 }
 
+// What a field is called on the page, for errors that aren't shown next to it.
+const labels: Record<string, string> = { name: "name", owner: "owner", expires_at: "expires", access: "reach", address: "address", port: "port", protocol: "protocol", password: "password", public_key: "pubkey", private_key: "privkey", routed_networks: "behind" };
+const fieldName = (f: string) => (labels[f] && has(labels[f]) ? t(labels[f]) + ": " : "");
+
 export function Err({ e, not = [] }: { e?: ApiError; not?: string[] }) {
+  const again = useDo();
   if (!e) return null;
   const rest = Object.entries(e.fields).filter(([f]) => !not.includes(f));
   if (Object.keys(e.fields).length && !rest.length) return null; // shown at the fields
   return (
     <div className="err" role="alert">
-      {rest.length ? rest.map(([f, x]) => <p key={f}>{explain(x.code, x.detail)}</p>) : explain(e.code, e.detail, e.params)}
-      {e.code === "login_again_needed" && <p><button type="button" onClick={loginAgain}>{t("login")}</button></p>}
+      {rest.length ? rest.map(([f, x]) => <p key={f}>{fieldName(f)}{explain(x.code, x.detail)}</p>) : explain(e.code, e.detail, e.params)}
+      {e.code === "login_again_needed" && <p><button type="button" disabled={again.busy} onClick={() => again.run(loginAgain)}>{t("login")}</button></p>}
+      {again.error && <p>{t("logout_failed")}</p>}
     </div>
   );
 }
@@ -138,12 +165,13 @@ export function Title({ children }: { children: ReactNode }) {
   return <h1 ref={r} tabIndex={-1}>{children}</h1>;
 }
 
-export function Copy({ text }: { text: string }) {
+export function Copy({ text, done }: { text: string; done?: () => void }) {
   const [ok, setOk] = useState(false);
+  const [failed, setFailed] = useState(false);
   if (!navigator.clipboard) return null; // without HTTPS
   return (
-    <button type="button" className="link" onClick={() => navigator.clipboard.writeText(text).then(() => { setOk(true); setTimeout(() => setOk(false), 2000); })}>
-      {ok ? t("copied") : t("copy")}
+    <button type="button" className="link" onClick={() => navigator.clipboard.writeText(text).then(() => { setFailed(false); setOk(true); done?.(); setTimeout(() => setOk(false), 2000); }, () => setFailed(true))}>
+      {t(failed ? "copy_failed" : ok ? "copied" : "copy")}
     </button>
   );
 }
@@ -160,8 +188,8 @@ export function Sure(p: { label: string; hint: string; go: () => void; busy?: bo
     <div className="note w" role="group" aria-label={p.label}>
       <p>{p.hint}</p>
       <div className="row">
-        <button type="button" className="bad" autoFocus disabled={p.busy} onClick={() => { setAsked(false); p.go(); }}>{p.label}</button>
-        <button type="button" onClick={() => setAsked(false)}>{t("cancel")}</button>
+        <button type="button" className="bad" disabled={p.busy} onClick={() => { setAsked(false); p.go(); }}>{p.label}</button>
+        <button type="button" autoFocus onClick={() => setAsked(false)}>{t("cancel")}</button>
       </div>
     </div>
   );

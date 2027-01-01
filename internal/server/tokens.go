@@ -66,7 +66,7 @@ func (s *Server) admitToken(ctx context.Context, q *request, header string, rt r
 	if !slices.Contains(t.Scopes, need) {
 		return problem{Status: http.StatusForbidden, Code: "scope_missing", Params: map[string]any{"scope": need}}
 	}
-	q.program, q.user = true, store.User{Name: t.Name, Role: "admin"}
+	q.program, q.scopes, q.user = true, t.Scopes, store.User{Name: t.Name, Role: "admin"}
 	if t.LastUsedAt == nil || s.now().Sub(*t.LastUsedAt) > time.Minute {
 		return s.Store.UsedToken(ctx, s.Tenant.ID, t.ID, s.now())
 	}
@@ -80,6 +80,15 @@ func (s *Server) confirmed(q *request) error {
 		return nil
 	}
 	return s.fresh(q)
+}
+
+// alsoNeeds is for requests that give somebody access to existing profiles. A
+// token must not get keys in a roundabout way that it can't read directly.
+func alsoNeeds(q *request, scope string) error {
+	if q.program && !slices.Contains(q.scopes, scope) {
+		return problem{Status: http.StatusForbidden, Code: "scope_missing", Params: map[string]any{"scope": scope}}
+	}
+	return nil
 }
 
 // notAdmins keeps tokens away from the accounts of admins. Otherwise a token for

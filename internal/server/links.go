@@ -75,6 +75,9 @@ func (s *Server) createLink(w http.ResponseWriter, r *http.Request, q *request) 
 		}
 		valid = time.Duration(*in.Seconds) * time.Second
 	}
+	if err := alsoNeeds(q, "profiles:read"); err != nil {
+		return err
+	}
 	// It gives away keys, so an open browser isn't enough.
 	if err := s.confirmed(q); err != nil {
 		return err
@@ -242,8 +245,7 @@ func (s *Server) openLink(w http.ResponseWriter, r *http.Request, q *request) er
 		return err
 	}
 	if p.DeliveredAt == nil {
-		p.DeliveredAt = &now
-		if err := s.Store.UpdatePeer(context.WithoutCancel(ctx), s.Tenant.ID, p, nil); err != nil && !errors.Is(err, store.ErrNotFound) {
+		if err := s.Store.Delivered(context.WithoutCancel(ctx), s.Tenant.ID, p, now); err != nil {
 			return err
 		}
 	}
@@ -256,10 +258,14 @@ func (s *Server) linkConnection(w http.ResponseWriter, r *http.Request, q *reque
 	if err := read(r, &in); err != nil {
 		return err
 	}
+	if err := s.attempt(q, ""); err != nil {
+		return err
+	}
 	l, err := s.linkOf(r, q, in)
 	if err != nil {
 		return err
 	}
+	s.perAddr.Success(addrKey(q.addr))
 	if l.State != "used" || l.UsedAt == nil || s.now().Sub(*l.UsedAt) > watchFor {
 		return problem{Status: http.StatusGone, Code: "link_" + s.linkState(l)}
 	}
